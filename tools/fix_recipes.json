@@ -1,0 +1,550 @@
+{
+  "version": 1,
+  "notes": "Recipe registry for `open-defense fix` (loaded by tools/fixloop.py). kind: auto (the CLI edits files after `go <ID>`, snapshot first), human (the owner acts, then `fix done <ID>`), mixed (auto part on `go <ID>`, then the owner finishes and runs `fix done <ID>`). Templates: {home}, {id}, {port}, {ports}, {target}, {files}. Never put a secret value in a recipe.",
+  "recipes": [
+    {
+      "id": "agent-isolation",
+      "title": "Take your credential stores out of reach of auto-mode agents",
+      "match": {"rules": ["agent_full_reach"]},
+      "why": "An agent in auto or bypass mode runs as the user who owns ~/.ssh, cloud and GitHub tokens and browser profiles, with open outbound internet. One prompt injection in a repo, issue or web page can read those stores and send them out, with no approval step in the way.",
+      "kind": "human",
+      "risk": "high",
+      "actor": "owner",
+      "preconditions": [
+        {"check": "human", "text": "Know which agents you run in auto/bypass mode and which repositories they need."}
+      ],
+      "apply": {
+        "human_steps": [
+          "Choose ONE boundary and apply it to every auto/bypass agent on this machine:",
+          "(a) Separate Unix user (Linux): `sudo useradd -m -s /bin/bash agent`; give it only the repositories it works on (`sudo setfacl -R -m u:agent:rwX <repo>`); give it its own model API key and NO SSH key, gh token, cloud credentials or browser profile; start agents with `sudo -iu agent <agent command>`.",
+          "(b) Container or VM: run the agent in a devcontainer/Docker/VM with only the repository mounted (never mount ~/.ssh, ~/.aws, ~/.config/gh, ~/.config/gcloud, browser profiles) and its own API key.",
+          "(c) If neither fits today: stop auto/bypass on this user. Claude Code: set \"permissions\": {\"defaultMode\": \"default\"} in ~/.claude/settings.json. Codex: remove approval_policy = \"never\" and sandbox_mode = \"danger-full-access\" from every ~/.codex*/config.toml (and their profiles).",
+          "Restricting outbound traffic (recipe egress-allowlist) also clears this finding, because the check needs auto mode AND credential stores AND open egress.",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["~/.claude/settings.json", "~/.codex*/config.toml", "agent unit files or launch scripts (owner's choice)"],
+      "rollback": {"auto": false, "steps": ["Undo the boundary you chose: restart agents as your own user, or restore the previous defaultMode / approval_policy lines (keep a copy before editing)."]},
+      "verify": {
+        "mode": "step", "steps": ["P6"], "describe": "re-run step P6 (firewall capture + p5-mcp-egress.py) into a temp evidence dir",
+        "predicate": {"op": "json_path_in", "file": "P5-mcp-egress.json", "path": "agent_reach.status", "values": ["ok"]}
+      }
+    },
+    {
+      "id": "egress-allowlist",
+      "title": "Restrict outbound traffic so a stolen credential cannot leave",
+      "match": {"rules": ["egress"]},
+      "why": "Nothing on this machine blocks outbound connections. Any agent, extension or package that reads a secret can send it anywhere.",
+      "kind": "human",
+      "risk": "high",
+      "actor": "owner (root)",
+      "preconditions": [
+        {"check": "human", "text": "Have a console or out-of-band recovery path (provider web console, KVM) before changing firewall rules on a remote server."},
+        {"check": "human", "text": "List the destinations the agents really need (model API hosts, package registries, git host)."}
+      ],
+      "apply": {
+        "human_steps": [
+          "Best option: route agent traffic through an allowlisting proxy (container/VM network with only the proxy reachable) and keep this host's own rules unchanged.",
+          "Host-wide option (what the automatic check recognizes): an nftables output base chain with `policy drop` that accepts loopback, established connections, DNS, the tailnet interface and the allowlisted destinations. Draft it in /etc/nftables.d/egress.nft, test with `sudo nft -c -f <file>`, apply with a timed safety net (`sudo nft -f <file>; sleep 120; sudo nft flush chain inet egress output` in a second shell) and remove the safety net only once you have confirmed you still reach the machine.",
+          "Per-UID rules (`meta skuid agent drop`) are a valid design but the current check only recognizes a host-wide output drop policy: if you choose them, record an acceptance with the reason and review date.",
+          "Then run `open-defense fix done {id}` (the live ruleset needs root to read: run the verify with sudo -E or keep the rules in /etc/nftables.conf)."
+        ]
+      },
+      "touches": ["/etc/nftables.conf or /etc/nftables.d/*.nft (root)", "proxy/container network config"],
+      "rollback": {"auto": false, "steps": ["`sudo nft flush chain inet egress output` (or delete the table), then restore the previous /etc/nftables.conf from your copy and `sudo systemctl reload nftables`."]},
+      "verify": {
+        "mode": "step", "steps": ["P6"], "describe": "re-run step P6 into a temp evidence dir",
+        "predicate": {"op": "json_path_in", "file": "P5-mcp-egress.json", "path": "egress.severity", "values": ["PASS"]}
+      }
+    },
+    {
+      "id": "ci-ai-bot-split",
+      "title": "Split AI bots that read untrusted text from write and publish secrets",
+      "match": {"rules": ["ci_ai_bot_with_write_or_publish_secrets"]},
+      "why": "A workflow triggered by text anyone can write (issue, PR comment, PR title) runs an AI agent while holding write or publish secrets: the attacker's text steers the agent, and the agent holds the keys.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner (repository admin)",
+      "preconditions": [
+        {"check": "human", "text": "First check where the workflow lives ({files}). A third-party checkout (a vendored plugin marketplace, a dependency clone) never runs with YOUR secrets: remove it from the audited projects or accept the finding with that reason."}
+      ],
+      "apply": {
+        "human_steps": [
+          "In each repository you publish from: move the AI step into its own job with `permissions: {contents: read}` and no secrets; pass its output as an artifact to a second job that only a maintainer-triggered event (workflow_dispatch, label by a maintainer) can run with write permissions.",
+          "Never give the AI job GITHUB_TOKEN write scopes, PyPI/npm tokens or deploy keys; prefer Trusted Publishing (OIDC) for releases.",
+          "Pin every action in those workflows to a 40-character commit SHA.",
+          "Commit, then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": [".github/workflows/*.yml in the affected repositories"],
+      "rollback": {"auto": false, "steps": ["git revert the workflow commit."]},
+      "verify": {
+        "mode": "tool", "tool": "p8-cicd.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P8-cicd.json",
+        "describe": "re-run p8-cicd.py over the projects",
+        "predicate": {"op": "json_no_finding", "file": "P8-cicd.json", "rules": ["ci_ai_bot_with_write_or_publish_secrets"]}
+      }
+    },
+    {
+      "id": "ci-workflow-hardening",
+      "title": "Pin CI actions to SHAs and remove risky triggers",
+      "match": {"rules": ["unpinned_action", "unpinned_security_scanner", "unpinned_docker_action", "pull_request_target", "permissions_write_all", "missing_top_level_permissions", "script_injection_in_run"]},
+      "why": "A tag like actions/checkout@v4 can be moved to malicious code (as in the 2025 tj-actions compromise); pull_request_target runs fork code with write/secret privileges; ${{ github.event.* }} inside run: lets PR text execute as shell.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner (repository admin)",
+      "preconditions": [
+        {"check": "human", "text": "Check where the workflows live ({files}). A third-party checkout (e.g. a plugin marketplace cached under ~/.claude/plugins/) is not your CI: drop it from the audited projects or accept with that reason."}
+      ],
+      "apply": {
+        "human_steps": [
+          "Pin each `uses:` to a full commit SHA with the tag as a comment, e.g. `uses: actions/checkout@<40-char sha> # v4`; tools such as pinact or Dependabot (github-actions ecosystem) do it and keep it updated.",
+          "Replace pull_request_target with pull_request unless the job never checks out or runs PR code; if it must stay, give it `permissions: {}` and no secrets.",
+          "Add a top-level `permissions: {contents: read}` and widen per job only where needed.",
+          "Move `${{ github.event.* }}` out of `run:` into `env:` variables and quote them.",
+          "Commit, then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": [".github/workflows/*.yml in the affected repositories"],
+      "rollback": {"auto": false, "steps": ["git revert the workflow commit."]},
+      "verify": {
+        "mode": "tool", "tool": "p8-cicd.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P8-cicd.json",
+        "describe": "re-run p8-cicd.py over the projects",
+        "predicate": {"op": "json_no_finding", "file": "P8-cicd.json", "rules": ["unpinned_action", "unpinned_security_scanner", "unpinned_docker_action", "pull_request_target", "permissions_write_all", "missing_top_level_permissions", "script_injection_in_run"], "severities": ["CRITICAL", "HIGH"]}
+      }
+    },
+    {
+      "id": "claude-remote-control",
+      "title": "Turn off Claude Code remote control at startup",
+      "match": {"rules": ["claude_remote_control"]},
+      "why": "remoteControlAtStartup lets every Claude Code session be driven from the claude.ai web/app session. If you do not use it, it is reach you do not need.",
+      "kind": "auto",
+      "risk": "low",
+      "actor": "agent after go",
+      "preconditions": [
+        {"check": "file_exists", "path": "~/.claude/settings.json"},
+        {"check": "not_symlink", "path": "~/.claude/settings.json"},
+        {"check": "json_valid", "path": "~/.claude/settings.json"},
+        {"check": "human", "text": "Only if you do not drive local sessions from your phone or claude.ai; otherwise accept with that reason."}
+      ],
+      "apply": {
+        "ops": [
+          {"op": "json_set", "file": "~/.claude/settings.json", "key": "remoteControlAtStartup", "value": false}
+        ]
+      },
+      "touches": ["~/.claude/settings.json"],
+      "rollback": {"auto": true, "steps": ["`open-defense fix rollback {id}` restores the snapshot byte for byte (sha256 checked)."]},
+      "verify": {
+        "mode": "tool", "tool": "p5-parse.py", "args": [], "stdout": "P5-configs.txt",
+        "describe": "re-run p5-parse.py (agent config allowlist parser)",
+        "predicate": {"op": "text_absent", "file": "P5-configs.txt", "patterns": ["CLAUDE_remoteControlAtStartup True"], "require": ["CLAUDE_PERMISSIONS_SUMMARY"], "error_if": ["PARSE_ERR ~/.claude/settings.json"]}
+      }
+    },
+    {
+      "id": "codex-trust-narrow",
+      "title": "Remove Codex trust for your whole home and /tmp",
+      "match": {"rules": ["codex_broad_trust"]},
+      "why": "trust_level = \"trusted\" on ~ or /tmp makes every repository you clone or download there trusted by Codex, including hostile ones. Trust should be per project.",
+      "kind": "auto",
+      "risk": "medium",
+      "actor": "agent after go",
+      "preconditions": [
+        {"check": "glob_exists", "path": "~/.codex*/config.toml"},
+        {"check": "human", "text": "Codex will ask again for trust when you open a project directly under ~ or /tmp."}
+      ],
+      "apply": {
+        "ops": [
+          {"op": "toml_drop_project_tables", "files": "~/.codex*/config.toml", "paths": ["~", "/tmp"]}
+        ]
+      },
+      "touches": ["~/.codex*/config.toml"],
+      "rollback": {"auto": true, "steps": ["`open-defense fix rollback {id}` restores every touched config.toml (sha256 checked)."]},
+      "verify": {
+        "mode": "tool", "tool": "p5-parse.py", "args": [], "stdout": "P5-configs.txt",
+        "describe": "re-run p5-parse.py",
+        "predicate": {"op": "text_absent", "file": "P5-configs.txt", "patterns": ["\"~\": \"trusted\"", "\"/tmp\": \"trusted\""], "error_if": ["PARSE_ERR"]}
+      }
+    },
+    {
+      "id": "mcp-pin",
+      "title": "Pin the versions of enabled MCP servers",
+      "match": {"rules": ["mcp_unpinned"]},
+      "why": "An MCP server started with `npx pkg` or `uvx pkg` without a version runs whatever was published last, at every start.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {"human_steps": ["In each MCP config listed in P5-configs.txt with unpinned=True, change the package to an exact version (`npx -y pkg@1.2.3`, `uvx pkg==1.2.3`).", "Then run `open-defense fix done {id}`."]},
+      "touches": ["~/.claude.json, .mcp.json or other MCP configs listed in P5-configs.txt"],
+      "rollback": {"auto": false, "steps": ["Restore the previous package spec in the MCP config."]},
+      "verify": {
+        "mode": "tool", "tool": "p5-parse.py", "args": [], "stdout": "P5-configs.txt",
+        "describe": "re-run p5-parse.py",
+        "predicate": {"op": "text_absent", "file": "P5-configs.txt", "patterns": ["unpinned=True"], "error_if": ["PARSE_ERR"]}
+      }
+    },
+    {
+      "id": "ssh-key-passphrase",
+      "title": "Passphrase or scope every private SSH key",
+      "match": {"rules": ["ssh_key_no_passphrase"]},
+      "why": "A private key without passphrase is usable by anything that reads the file: an agent, a malicious package, a stolen backup.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [
+        {"check": "human", "text": "For each key listed in P3-cli-auth.txt, know whether it is used interactively or by an unattended job (tunnel, backup, deploy)."}
+      ],
+      "apply": {
+        "human_steps": [
+          "Interactive keys: `ssh-keygen -p -f <key>` (asks for the new passphrase; existing sessions keep working), and add `AddKeysToAgent 1h` at the top of ~/.ssh/config.",
+          "Keys used by unattended jobs: keep them passphrase-less but scope them on each server in authorized_keys: `from=\"100.64.0.10\",command=\"<the one command>\",no-pty <key>` (for SSH tunnels use `permitopen=\"127.0.0.1:8460\"` and do NOT add `restrict`, which disables forwarding). Record an acceptance with that reason.",
+          "Keys no longer used: remove the public key from every server's authorized_keys, then delete the private key.",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["~/.ssh/<keys>", "~/.ssh/config", "authorized_keys on the servers"],
+      "rollback": {"auto": false, "steps": ["`ssh-keygen -p -f <key>` with an empty new passphrase restores the previous state; restore authorized_keys lines from your copy."]},
+      "verify": {
+        "mode": "step", "steps": ["P3"], "describe": "re-run step P3 (passphrase check by header) into a temp evidence dir",
+        "predicate": {"op": "text_no_line_prefix", "file": "P3-cli-auth.txt", "prefix": "SSH_NO_PASSPHRASE "}
+      }
+    },
+    {
+      "id": "package-cooldown",
+      "title": "Set a 7-day release cooldown for npm, pnpm and uv (user level)",
+      "match": {"rules": ["package_cooldown_global"]},
+      "why": "Most 2025-2026 npm/PyPI worms were caught and pulled within days. A 7-day minimum release age means a fresh malicious version is never installed on this machine.",
+      "kind": "auto",
+      "risk": "low",
+      "actor": "agent after go",
+      "preconditions": [
+        {"check": "not_symlink", "path": "~/.npmrc"},
+        {"check": "not_symlink", "path": "~/.config/pnpm/rc"},
+        {"check": "not_symlink", "path": "~/.config/uv/uv.toml"},
+        {"check": "human", "text": "A brand-new release you need urgently will be refused for 7 days unless you override it per command."}
+      ],
+      "apply": {
+        "ops": [
+          {"op": "line_set", "file": "~/.npmrc", "match": "^\\s*min-release-age\\s*=", "line": "min-release-age=7", "where": "end", "only_if_rule_scope": "npm"},
+          {"op": "line_set", "file": "~/.config/pnpm/rc", "match": "^\\s*(minimum-release-age|minimumReleaseAge)\\s*[=:]", "line": "minimum-release-age=10080", "where": "end", "only_if_rule_scope": "pnpm"},
+          {"op": "line_set", "file": "~/.config/uv/uv.toml", "match": "^\\s*exclude-newer\\s*=", "line": "exclude-newer = \"7 days\"", "where": "top", "only_if_rule_scope": "uv"}
+        ]
+      },
+      "touches": ["~/.npmrc", "~/.config/pnpm/rc", "~/.config/uv/uv.toml"],
+      "rollback": {"auto": true, "steps": ["`open-defense fix rollback {id}` restores each file, or deletes it if the fix created it."]},
+      "verify": {
+        "mode": "tool", "tool": "p4-supply-chain.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P4-supply-chain.json",
+        "describe": "re-run p4-supply-chain.py",
+        "predicate": {"op": "json_no_finding", "file": "P4-supply-chain.json", "rules": ["package_cooldown_npm", "package_cooldown_pnpm", "package_cooldown_uv"], "where": {"scope": "global"}}
+      }
+    },
+    {
+      "id": "package-cooldown-repo",
+      "title": "Add the 7-day cooldown to repositories that override it",
+      "match": {"rules": ["package_cooldown_repo"]},
+      "why": "A repository's own .npmrc, pnpm-workspace.yaml or pyproject/uv.toml can override the user setting; each needs its own cooldown.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {"human_steps": [
+        "For each repository listed under package_cooldowns in P4-supply-chain.json (scope = repo path): add `exclude-newer = \"7 days\"` under [tool.uv] in pyproject.toml (or in its uv.toml), `minimumReleaseAge: 10080` in pnpm-workspace.yaml, or `min-release-age=7` in its .npmrc.",
+        "Commit in each repository, then run `open-defense fix done {id}`."
+      ]},
+      "touches": ["per-repository package-manager configs"],
+      "rollback": {"auto": false, "steps": ["git revert the commit in each repository."]},
+      "verify": {
+        "mode": "tool", "tool": "p4-supply-chain.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P4-supply-chain.json",
+        "describe": "re-run p4-supply-chain.py",
+        "predicate": {"op": "json_no_finding", "file": "P4-supply-chain.json", "rules": ["package_cooldown_npm", "package_cooldown_pnpm", "package_cooldown_uv"], "where_not": {"scope": "global"}}
+      }
+    },
+    {
+      "id": "pth-review",
+      "title": "Review Python .pth files that execute code at startup",
+      "match": {"rules": ["pth_files"]},
+      "why": ".pth files with an `import` line run code every time that Python starts (the 2026 LiteLLM compromise used one). Most are benign (setuptools, coverage, editable installs); an unknown one is a persistence point.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {"human_steps": [
+        "List them: path, size and sha256 are in P4-supply-chain.json under pth_files (contents are never read by the audit).",
+        "For each executable one, identify the package that installed it (`pip show -f <pkg>` / the site-packages folder). Known benign: distutils-precedence.pth (setuptools), _virtualenv.pth, editable-install __editable__*.pth, coverage.pth.",
+        "Remove any you cannot attribute to a package you installed, and reinstall that environment from its lockfile.",
+        "If all are attributed: `open-defense fix accept {id} --reason \"all .pth attributed to known packages\" --review-date <in 3 months>`. Otherwise `open-defense fix done {id}`."
+      ]},
+      "touches": ["site-packages/*.pth (owner's choice)"],
+      "rollback": {"auto": false, "steps": ["Reinstall the package that owned the removed .pth file."]},
+      "verify": {
+        "mode": "tool", "tool": "p4-supply-chain.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P4-supply-chain.json",
+        "describe": "re-run p4-supply-chain.py",
+        "predicate": {"op": "json_list_no_severity", "file": "P4-supply-chain.json", "path": "pth_files", "severities": ["CRITICAL", "HIGH"]}
+      }
+    },
+    {
+      "id": "ssh-agent-lifetime",
+      "title": "Cap how long keys stay in ssh-agent",
+      "match": {"rules": ["ssh_agent_keys"]},
+      "why": "Keys loaded in ssh-agent stay usable by anything running as you, for as long as the agent lives. A one-hour cap limits what a thief of an unlocked session can do.",
+      "kind": "auto",
+      "risk": "low",
+      "actor": "agent after go",
+      "preconditions": [{"check": "not_symlink", "path": "~/.ssh/config"}],
+      "apply": {
+        "ops": [{"op": "line_set", "file": "~/.ssh/config", "match": "^\\s*AddKeysToAgent\\s+", "line": "AddKeysToAgent 1h", "where": "top"}],
+        "human_steps": ["Keys already loaded keep no lifetime: run `ssh-add -D` once, they are re-added with the cap at next use."]
+      },
+      "touches": ["~/.ssh/config"],
+      "rollback": {"auto": true, "steps": ["`open-defense fix rollback {id}`."]},
+      "verify": {
+        "mode": "tool", "tool": "p6-device-loss.py", "args": ["--out", "{out}"], "out": "P6-device-loss.json",
+        "describe": "re-run p6-device-loss.py",
+        "predicate": {"op": "items_status", "file": "P6-device-loss.json", "checks": ["ssh_agent_keys"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "screen-lock",
+      "title": "Lock the screen within 5 minutes",
+      "match": {"rules": ["screen_lock"]},
+      "why": "An unlocked laptop gives a thief or a passer-by every session, token and agent you have open.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {"human_steps": ["macOS: System Settings > Lock Screen > Require password immediately, and start screen saver after 5 minutes or less.", "GNOME: `gsettings set org.gnome.desktop.session idle-delay 300`, `gsettings set org.gnome.desktop.screensaver lock-enabled true`, `gsettings set org.gnome.desktop.screensaver lock-delay 0`.", "Then run `open-defense fix done {id}`."]},
+      "touches": ["desktop settings"],
+      "rollback": {"auto": false, "steps": ["Set the previous values back in the same settings."]},
+      "verify": {
+        "mode": "tool", "tool": "p6-device-loss.py", "args": ["--out", "{out}"], "out": "P6-device-loss.json",
+        "describe": "re-run p6-device-loss.py",
+        "predicate": {"op": "items_status", "file": "P6-device-loss.json", "checks": ["screen_lock"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "revoke-list",
+      "title": "Build the revoke list (what to revoke, where, in which order)",
+      "match": {"rules": ["revoke_list_present"]},
+      "why": "In an incident you must revoke tokens fast, from another device, in the right order. Without a list you forget the token that matters.",
+      "kind": "mixed",
+      "risk": "low",
+      "actor": "agent drafts, owner completes",
+      "preconditions": [],
+      "apply": {
+        "ops": [{"op": "revoke_list_draft", "file": "./audit/revoke-list.draft.json"}],
+        "human_steps": [
+          "Open ./audit/revoke-list.draft.json: one entry per credential location found by the audit (paths only). For each, fill provider, revoke_ref (the console URL where you revoke it), recovery_ref and owner_id, set category (primary_email, password_manager, code_hosting, cloud, ai_provider, messaging, local_ssh, other); delete entries that are not credentials.",
+          "Never paste a token value: tools/d3-contain.py refuses the file if it sees one.",
+          "Save it as ./audit/revoke-list.json, keep an encrypted copy off this machine, answer revoke_list_encrypted_copy_off_device in ./audit/evidence/P10-recovery.json, then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["./audit/revoke-list.draft.json (new)"],
+      "rollback": {"auto": true, "steps": ["`open-defense fix rollback {id}` deletes the draft it created."]},
+      "verify": {
+        "mode": "tool", "tool": "p6-device-loss.py", "args": ["--out", "{out}"], "out": "P6-device-loss.json",
+        "describe": "re-run p6-device-loss.py and validate ./audit/revoke-list.json with d3-contain's validator",
+        "predicate": {"op": "all", "of": [
+          {"op": "items_status", "file": "P6-device-loss.json", "checks": ["revoke_list_present"], "ok": ["ok"]},
+          {"op": "revoke_list_valid"}
+        ]}
+      }
+    },
+    {
+      "id": "recovery-answers",
+      "title": "Answer the recovery questions only you can answer",
+      "match": {"rules": ["needs_human_answers", "revoke_list_encrypted_copy_off_device", "recovery_codes_off_phone", "second_factor_backup"]},
+      "why": "Encrypted off-device copy of the revoke list, recovery codes away from the phone and a second factor are what lets you recover when the device is gone. No tool can see them.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {"human_steps": ["Do each item for real, then record true/false in ./audit/evidence/P10-recovery.json: {\"revoke_list_encrypted_copy_off_device\": true, \"recovery_codes_off_phone\": true, \"second_factor_backup\": true}.", "An honest false stays a finding: fix it, or accept it with a reason and review date.", "Then run `open-defense fix done {id}`."]},
+      "touches": ["./audit/evidence/P10-recovery.json"],
+      "rollback": {"auto": false, "steps": ["Edit the answers back."]},
+      "verify": {
+        "mode": "tool", "tool": "p6-device-loss.py", "args": ["--out", "{out}"], "out": "P6-device-loss.json",
+        "describe": "re-run p6-device-loss.py (reads the owner's answers)",
+        "predicate": {"op": "items_status", "file": "P6-device-loss.json", "checks": ["revoke_list_encrypted_copy_off_device", "recovery_codes_off_phone", "second_factor_backup"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "backup-delete-protection",
+      "title": "Make backups impossible to delete from this machine",
+      "match": {"rules": ["backup_delete_reach", "backup_answer"]},
+      "why": "Ransomware and destructive agents delete backups first. If this user can read the backup credentials, so can every agent and package running as it.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [{"check": "human", "text": "If the audit found no backup tool at all (P10-021), the first fix is to have a backup: restic or borg to a remote you control, then come back here."}],
+      "apply": {"human_steps": [
+        "restic on S3/B2: enable Object Lock (compliance mode, 30 days) on the bucket, or give this machine an append-only key; borg: `borg serve --append-only` in the server's authorized_keys; rclone: use a remote whose key cannot delete.",
+        "Keep the delete-capable credential off this machine (password manager, another device).",
+        "Record the answer per tool in ./audit/evidence/P10-recovery.json: {\"backup_delete_protected\": {\"restic\": true}}, then run `open-defense fix done {id}`."
+      ]},
+      "touches": ["backup repository settings (provider console)", "./audit/evidence/P10-recovery.json"],
+      "rollback": {"auto": false, "steps": ["Object Lock in compliance mode cannot be shortened: test on a new bucket first."]},
+      "verify": {
+        "mode": "tool", "tool": "p10-backup-reach.py", "args": ["--out", "{out}"], "out": "P10-backup-reach.json",
+        "describe": "re-run p10-backup-reach.py (reads the owner's answer)",
+        "predicate": {"op": "items_status", "file": "P10-backup-reach.json", "checks": ["backup_delete_reach"], "ok": ["ok"], "all_items": true}
+      }
+    },
+    {
+      "id": "secret-candidates-transcripts",
+      "title": "Revoke live tokens found on disk and prune agent transcripts",
+      "match": {"rules": ["secret_candidates"]},
+      "why": "Agent transcripts and shell histories keep every token an agent ever printed or read. Anything that can read your home can harvest them.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [{"check": "human", "text": "Revocation happens in each provider's console, from a device you trust. Never paste a token value into an agent."}],
+      "apply": {"human_steps": [
+        "Triage by rule in ./audit/evidence/P2-shapes.tsv (rule, path, hmac fingerprint; no values): private keys, cloud keys and access tokens first; generic-api-key last.",
+        "For each candidate you confirm live: revoke or rotate it in the provider's console.",
+        "Prune old transcripts after a look at what you want to keep: e.g. `find ~/.claude/projects -name '*.jsonl' -mtime +30 -delete`, Codex `~/.codex*/sessions`; set \"cleanupPeriodDays\": 14 in ~/.claude/settings.json so they do not pile up again.",
+        "Then run `open-defense fix done {id}` (re-runs the P2 scan; takes minutes)."
+      ]},
+      "touches": ["agent transcript folders", "shell history files", "provider consoles"],
+      "rollback": {"auto": false, "steps": ["Deleted transcripts cannot be restored (keep a copy in encrypted storage first if you need them)."]},
+      "verify": {
+        "mode": "step", "steps": ["P2"], "describe": "re-run step P2 (Gitleaks + HMAC parser) into a temp evidence dir",
+        "predicate": {"op": "p2_clean", "file": "P2-aggregate.txt"}
+      }
+    },
+    {
+      "id": "t1-dashboard-bind",
+      "title": "Bind or protect the service a neighbour reaches on port {port}",
+      "match": {"rules": ["T1-HTTP-OPEN", "T1-HTTP-OPEN-ADMIN", "T1-UNKNOWN-OPEN", "T1-DB-REACHABLE", "T1-VNC-REACHABLE"]},
+      "why": "From a device on your tailnet/LAN with no special rights, port {port} answers without authentication. Any compromised device (a phone, an old laptop, a guest) can use it.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [{"check": "human", "text": "Know whether another device really needs port {port}."}],
+      "apply": {"human_steps": [
+        "On the target, find the process: `ss -ltnp 'sport = :{port}'` (macOS: `lsof -nP -iTCP:{port} -sTCP:LISTEN`).",
+        "Not needed from other devices: bind it to 127.0.0.1 (its --host/--bind flag or config), restart it.",
+        "Needed from one device: keep it on 127.0.0.1, add authentication, publish it with `tailscale serve`, and allow only that device on tcp:{port} in the tailnet policy (recipe tailnet-acl).",
+        "Re-run T1.2 from a throwaway ephemeral node with no grants (agent-guide.md, Angle 1) and copy its T1-reach.json here.",
+        "Then run `open-defense fix done {id} --evidence <fresh T1-reach.json>`."
+      ]},
+      "touches": ["the service's launch flags or config", "tailnet policy (console)"],
+      "rollback": {"auto": false, "steps": ["Restore the previous bind address/flag and restart the service."]},
+      "verify": {
+        "mode": "t1", "describe": "read a fresh T1-reach.json (newer than the one that found it) from a neighbour with no grants",
+        "predicate": {"op": "t1_port_closed", "open_rules": ["T1-HTTP-OPEN", "T1-HTTP-OPEN-ADMIN", "T1-UNKNOWN-OPEN", "T1-DB-REACHABLE", "T1-VNC-REACHABLE"]}
+      }
+    },
+    {
+      "id": "funnel-off",
+      "title": "Stop publishing port {port} to the whole internet with Tailscale Funnel",
+      "match": {"rules": ["T1-FUNNEL-PUBLIC"]},
+      "why": "Funnel makes the port reachable by anyone on the internet, not only your tailnet.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [{"check": "human", "text": "Make sure nobody outside your tailnet needs this endpoint (a webhook receiver, a public demo)."}],
+      "apply": {"human_steps": [
+        "On the target: `tailscale funnel status`, then `tailscale funnel --https={port} off` (keep `tailscale serve` if tailnet devices still need it).",
+        "Refresh T1-serve.txt on the target (T1.1), re-run T1.2 and copy the fresh T1-reach.json here.",
+        "Then run `open-defense fix done {id} --evidence <fresh T1-reach.json>`."
+      ]},
+      "touches": ["tailscale serve/funnel config on the target"],
+      "rollback": {"auto": false, "steps": ["`tailscale funnel --bg --https={port} <backend>` re-publishes it."]},
+      "verify": {
+        "mode": "t1", "describe": "read a fresh T1-reach.json built with the target's current T1-serve.txt",
+        "predicate": {"op": "t1_port_closed", "open_rules": ["T1-FUNNEL-PUBLIC"]}
+      }
+    },
+    {
+      "id": "tailnet-acl",
+      "title": "Replace the flat tailnet policy with per-port grants",
+      "match": {"rules": ["tailnet_acl_flat"]},
+      "why": "A neighbour with no special rights reached {ports} on the target: the tailnet policy lets every device reach every port. One compromised device then reaches all your services.",
+      "kind": "human",
+      "risk": "high",
+      "actor": "owner (tailnet admin)",
+      "preconditions": [
+        {"check": "human", "text": "Keep your own admin path: grant tcp:22 (or the SSH port you use) from your own devices before removing the allow-all rule."},
+        {"check": "human", "text": "List which device needs which port (the T1 report lists what is reachable today)."}
+      ],
+      "apply": {"human_steps": [
+        "Tailscale admin console > Access controls: replace the default allow-all rule with grants per port, for example {\"grants\": [{\"src\": [\"autogroup:admin\"], \"dst\": [\"tag:server\"], \"ip\": [\"tcp:22\"]}, {\"src\": [\"laptop.example.ts.net\"], \"dst\": [\"tag:server\"], \"ip\": [\"tcp:8460\"]}]}.",
+        "Use the console's preview and tests block (\"tests\": [{\"src\": \"tag:ephemeral-test\", \"deny\": [\"tag:server:8460\"]}]) so a bad edit is refused before it applies.",
+        "Re-run T1.2 from a throwaway ephemeral node with no grants and copy its T1-reach.json here.",
+        "Then run `open-defense fix done {id} --evidence <fresh T1-reach.json>`."
+      ]},
+      "touches": ["tailnet policy file (admin console or GitOps repo)"],
+      "rollback": {"auto": false, "steps": ["The admin console keeps policy history: restore the previous version (or git revert in a GitOps setup)."]},
+      "verify": {
+        "mode": "t1", "describe": "read a fresh T1-reach.json from an ephemeral node with no grants",
+        "predicate": {"op": "t1_port_closed", "open_rules": ["T1-HTTP-OPEN", "T1-HTTP-OPEN-ADMIN", "T1-UNKNOWN-OPEN", "T1-DB-REACHABLE", "T1-VNC-REACHABLE"]}
+      }
+    },
+    {
+      "id": "global-hooks-path",
+      "title": "Stop git from running per-repository hooks an agent can write",
+      "match": {"rules": ["repo_hooks_writable"]},
+      "why": "git runs .git/hooks/* of each repository on commit, checkout and push. An agent (or a hostile repo instruction) that writes a hook gets code execution the next time you use git there.",
+      "kind": "auto",
+      "risk": "medium",
+      "actor": "agent after go",
+      "preconditions": [
+        {"check": "cmd_available", "cmd": "git"},
+        {"check": "human", "text": "Repositories that rely on their own hooks (pre-commit framework, husky) stop running them; run those tools explicitly or point them at the shared folder."}
+      ],
+      "apply": {
+        "ops": [{"op": "git_global_hookspath", "dir": "~/.config/git/od-hooks"}]
+      },
+      "touches": ["~/.gitconfig", "~/.config/git/config", "~/.config/git/od-hooks (new, read-only)"],
+      "rollback": {"auto": true, "steps": ["`open-defense fix rollback {id}` restores the git config files and removes the folder it created."]},
+      "residual": "A repository's own .git/config can still override core.hooksPath; only a sandbox that keeps .git read-only for the agent closes that.",
+      "verify": {
+        "mode": "tool", "tool": "p5-git-reach.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P5-git-reach.json",
+        "describe": "re-run p5-git-reach.py",
+        "predicate": {"op": "json_path_in", "file": "P5-git-reach.json", "path": "hooks_guard.status", "values": ["partial", "ok"]}
+      }
+    },
+    {
+      "id": "agent-git-deny",
+      "title": "Make agents ask before git push, or keep push credentials out of their reach",
+      "match": {"rules": ["agent_can_push_after_prompt", "agent_can_push_unattended"]},
+      "why": "With push credentials in reach, an injected instruction can push your code (or a backdoor) to a remote; only a prompt or a classifier stands in the way.",
+      "kind": "mixed",
+      "risk": "medium",
+      "actor": "agent after go, owner for Codex",
+      "preconditions": [
+        {"check": "not_symlink", "path": "~/.claude/settings.json"},
+        {"check": "json_valid_or_absent", "path": "~/.claude/settings.json"},
+        {"check": "human", "text": "Agents that push as part of their job will be refused; push yourself, or run them as a separate user with a deploy key scoped to one repository."}
+      ],
+      "apply": {
+        "ops": [{"op": "json_list_add", "file": "~/.claude/settings.json", "key": "permissions.deny", "values": ["Bash(git push:*)", "Bash(git remote:*)"]}],
+        "human_steps": ["Codex has no per-command deny: run it with sandbox_mode = \"workspace-write\" and network_access = false for repositories you did not write, or as a separate user without push credentials.", "Then run `open-defense fix done {id}`."]
+      },
+      "touches": ["~/.claude/settings.json"],
+      "rollback": {"auto": true, "steps": ["`open-defense fix rollback {id}`."]},
+      "verify": {
+        "mode": "tool", "tool": "p5-git-reach.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P5-git-reach.json",
+        "describe": "re-run p5-git-reach.py",
+        "predicate": {"op": "json_no_finding", "file": "P5-git-reach.json", "rules": ["agent_can_push_after_prompt", "agent_can_push_unattended"]}
+      }
+    },
+    {
+      "id": "agent-config-review",
+      "title": "Review agent config files you did not write",
+      "match": {"rules": ["repo_hook", "folder_open_task", "repo_bypass", "hidden_unicode", "zero_width", "pipe_to_shell", "exfil_endpoint", "push_elsewhere", "reads_credentials", "touches_controls"]},
+      "why": "Agent instructions, skills, hooks and editor tasks in a repository run with your agent's rights; hidden characters and pipe-to-shell lines are how 2026 attacks steered agents.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {"human_steps": ["Open each file listed in P4-agent-configs.json (rule, file, line; no contents in the evidence) and remove what you did not write: repo hooks, folder-open tasks, bypass settings, hidden Unicode, pipe-to-shell, unknown hosts.", "Keep the ones you wrote and accept them with a reason.", "Then run `open-defense fix done {id}`."]},
+      "touches": ["agent/editor config files in the listed repositories"],
+      "rollback": {"auto": false, "steps": ["git checkout the file from history."]},
+      "verify": {
+        "mode": "tool", "tool": "p4-agent-configs.py", "args": ["--projects-file", "{projects}", "--out", "{out}"], "out": "P4-agent-configs.json",
+        "describe": "re-run p4-agent-configs.py",
+        "predicate": {"op": "json_no_finding", "file": "P4-agent-configs.json", "rules": ["repo_hook", "folder_open_task", "repo_bypass", "hidden_unicode", "zero_width", "pipe_to_shell", "exfil_endpoint", "push_elsewhere", "reads_credentials", "touches_controls"], "severities": ["CRITICAL", "HIGH", "MEDIUM"]}
+      }
+    }
+  ]
+}

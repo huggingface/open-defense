@@ -1,0 +1,9 @@
+[Unit]
+Description=Open Defense at Home D1 Hourly Security Watch
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/open-defense
+ExecStart=%h/open-defense/tools/d1-run.sh
+# Exit 2 means an alert was raised and dispatched; treat 0 and 2 as completed runs.
+SuccessExitStatus=0 2

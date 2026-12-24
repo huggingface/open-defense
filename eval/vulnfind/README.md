@@ -1,0 +1,11 @@
+# Vulnerability-finding pilot harness
+
+Results and method: `docs/measurements-2026-12.md`, section 1. Nothing here runs the code under review: models only read it.
+
+- `prep.py`: builds set 1 from a clone of OWASP BenchmarkPython (`git clone https://github.com/OWASP-Benchmark/BenchmarkPython bp`, commit `f1291485808b66e20ddb6b01b10dc71b3df8c8ba`) into `set/`; `set1-labels.json` is the resulting answer key.
+- `set2-labels.json`: the 25 recent advisory pairs (GHSA, repository, path, parent and fix commits, changed lines). Fetch `<repo>@<parent_commit>:<path>` as `pNN_vuln.py` and `<repo>@<fix_commit>:<path>` as `pNN_fixed.py` into `set2/`. Five files were cut to a window of about 400 lines around the fix (`windowed: true`); `set2-builder/` is the original selection pipeline (advisory query, single-file filter, windowing).
+- `run.py <backend>`: one call per (file, pass). Backends: `router:<model>` (Hugging Face Inference Providers; token file in `PILOT_HF_TOKEN_FILE`, it needs the Inference Providers permission), `openai:<base_url>|<name>` (any OpenAI-compatible server such as `llama-server`), `claude:<model>` (`claude -p` without tools). `PILOT_SET=set2` selects set 2; `PILOT_MAX_TOKENS` sets the output limit. Every router call first reserves its maximum cost (input and output at the highest listed provider price) and stops at `PILOT_ROUTER_CAP_USD` (default 60); spend goes to `ledger.jsonl`.
+- `retrunc.py`: marks answers cut off at the 16k limit so that `run.py` redoes them with a larger limit; the original file is kept as `.bak16k`.
+- `score.py` (set 1) and `score2.py` (set 2): unreadable or cut-off answers are gaps, never negatives. `PILOT_VARIANT=16k` scores the initial pass.
+- `judge.py <judge>` (`claude:<model>` or `router:<model>`): for each answer on set 2, asks a judge whether a finding describes the advisory's flaw (same cause, same code) on the vulnerable file, and whether a finding on the fixed file claims it is still there. Run it with two different judges.
+- `score3.py`: the published set-2 score. Success only when both judges agree (disagreements go to `judgments/manual.jsonl`, settled by a human against the advisory and the fix diff); denominator = planned pairs; unknowns listed; initial judge agreement reported on real judge calls only. Pairs whose fix is partial are scored separately (`PARTIAL`).

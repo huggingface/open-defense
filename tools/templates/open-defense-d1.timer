@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Open Defense D1 Hourly Security Watch
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

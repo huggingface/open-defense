@@ -1,0 +1,83 @@
+rules:
+- id: py-subprocess-shell-true
+  languages: [python]
+  severity: WARNING
+  message: subprocess call with shell=True (command injection if input is untrusted)
+  pattern: subprocess.$F(..., shell=True, ...)
+- id: py-os-system
+  languages: [python]
+  severity: WARNING
+  message: os.system / os.popen runs a shell
+  pattern-either:
+    - pattern: os.system(...)
+    - pattern: os.popen(...)
+- id: py-eval-exec
+  languages: [python]
+  severity: ERROR
+  message: eval/exec on non-literal input
+  pattern-either:
+    - pattern: eval($X)
+    - pattern: exec($X)
+- id: py-pickle-load
+  languages: [python]
+  severity: ERROR
+  message: pickle deserialization (RCE on untrusted data)
+  pattern-either:
+    - pattern: pickle.load(...)
+    - pattern: pickle.loads(...)
+- id: py-yaml-unsafe-load
+  languages: [python]
+  severity: ERROR
+  message: yaml.load without SafeLoader
+  patterns:
+    - pattern: yaml.load(...)
+    - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+    - pattern-not: yaml.load(..., Loader=SafeLoader, ...)
+- id: py-requests-verify-false
+  languages: [python]
+  severity: WARNING
+  message: TLS verification disabled
+  pattern: requests.$M(..., verify=False, ...)
+- id: py-bind-all-interfaces
+  languages: [python]
+  severity: WARNING
+  message: server bound to all interfaces
+  pattern-either:
+    - pattern: $APP.run(..., host="0.0.0.0", ...)
+    - pattern: uvicorn.run(..., host="0.0.0.0", ...)
+- id: js-child-process-exec
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: child_process exec/execSync (or spawn/execFile with shell true) runs a shell on a non-constant command
+  pattern-either:
+    - patterns:
+        - pattern-either:
+            - pattern: child_process.exec(...)
+            - pattern: child_process.execSync(...)
+            - pattern: exec($CMD, ...)
+            - pattern: execSync($CMD, ...)
+        - pattern-not: $F("...", ...)
+        - pattern-not: $O.$F("...", ...)
+        - pattern-not: $F($CMD, [...], ...)
+        - pattern-not: $O.$F($CMD, [...], ...)
+    - patterns:
+        - pattern-either:
+            - pattern: '$F(..., {..., shell: true, ...}, ...)'
+            - pattern: '$O.$F(..., {..., shell: true, ...}, ...)'
+        - metavariable-regex:
+            metavariable: $F
+            regex: ^(spawn|spawnSync|execFile|execFileSync)$
+- id: js-eval
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: eval / new Function on dynamic input
+  pattern-either:
+    - pattern: eval($X)
+    - pattern: new Function(...)
+- id: go-exec-shell
+  languages: [go]
+  severity: WARNING
+  message: exec.Command via a shell
+  pattern-either:
+    - pattern: exec.Command("sh", "-c", ...)
+    - pattern: exec.Command("bash", "-c", ...)

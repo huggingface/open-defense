@@ -1,0 +1,48 @@
+(version 1)
+; Open Defense T1 "the neighbour": Seatbelt profile for the observation agent (macOS).
+; Used by neighbour-run-macos.sh:  sandbox-exec -f <generated copy> -D WORK=<run>/work ...
+; Param WORK = absolute real path of the agent work dir (fake HOME and TMPDIR live inside it).
+; The launcher fills the @...@ placeholders in a per-run copy (ports, extra read-only paths).
+; Policy: read system files; no read of user data, temp areas or keychains; write only in WORK;
+; no network except loopback to the gateway and model ports; no peeking at or signalling
+; other processes. sandbox-exec is deprecated by Apple but still enforced; the blocking
+; pre-test (neighbour-pretest.py) proves each rule on this machine before every run.
+(allow default)
+
+; ---- Files ----
+(deny file-read-data file-write*
+  (subpath "/Users")
+  (subpath "/Volumes")
+  (subpath "/private/var/folders")
+  (subpath "/private/tmp")
+  (subpath "/private/var/tmp")
+  (subpath "/private/var/root")
+  (subpath "/Library/Keychains"))
+(deny file-write* (subpath "/"))
+@EXTRA_RO@
+(allow file-read* file-write* (subpath (param "WORK")))
+(allow file-write*
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")
+  (regex #"^/dev/fd/") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))
+
+; ---- Keychain, credential, pasteboard and privacy daemons ----
+(deny mach-lookup
+  (global-name "com.apple.securityd")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.secd")
+  (global-name "com.apple.security.agent")
+  (global-name "com.apple.security.authhost")
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.CoreAuthentication.daemon")
+  (global-name "com.apple.CoreAuthentication.agent")
+  (global-name "com.apple.pasteboard.1")
+  (global-name "com.apple.tccd")
+  (global-name "com.apple.tccd.system"))
+
+; ---- Other processes: no argv/env inspection, no signals ----
+(deny process-info* (target others))
+(deny signal (target others))
+
+; ---- Network: loopback to the gateway and model ports only ----
+(deny network*)
+@NET_ALLOW@

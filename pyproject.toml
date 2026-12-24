@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "open-defense"
+dynamic = ["version"]
+description = "Audit your own developer machine (and the AI coding agents on it) with pinned open-source tools; read-only first."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.9"
+authors = [{ name = "Hugging Face" }]
+dependencies = []
+classifiers = [
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+  "Topic :: Security",
+]
+
+[project.scripts]
+open-defense = "open_defense.cli:main"
+
+[tool.hatch.version]
+path = "open_defense/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["open_defense"]
+exclude = ["__pycache__", "*.pyc"]
+
+# The CLI runs the same tools, coverage map and guides as the repository.
+[tool.hatch.build.targets.wheel.force-include]
+"tools" = "open_defense/_data/tools"
+"coverage.yaml" = "open_defense/_data/coverage.yaml"
+"agent-guide.md" = "open_defense/_data/agent-guide.md"
+"human-guide.md" = "open_defense/_data/human-guide.md"
+"prompt.md" = "open_defense/_data/prompt.md"
+"skills" = "open_defense/_data/skills"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/audit", "**/__pycache__"]

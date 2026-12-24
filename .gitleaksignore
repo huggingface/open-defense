@@ -1,0 +1,3 @@
+# Synthetic fake credentials used by the A3 redaction test
+tests/test_during_after.py:jwt:166
+tests/test_during_after.py:private-key:167

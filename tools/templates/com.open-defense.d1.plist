@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.open-defense.d1</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/REPLACE_WITH_AUDIT_ROOT/tools/d1-run.sh</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>3600</integer>
+  <key>StandardOutPath</key>
+  <string>/REPLACE_WITH_AUDIT_ROOT/audit/d1-launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/REPLACE_WITH_AUDIT_ROOT/audit/d1-launchd.log</string>
+</dict>
+</plist>

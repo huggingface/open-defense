@@ -1,0 +1,266 @@
+# Open Defense coverage map: the whole perimeter, and what checks each part.
+#
+# Format: JSON-compatible YAML (JSON plus full-line "#" comments), so the
+# stdlib-only tools/coverage.py can read it without PyYAML.
+#
+# Statuses
+#   COMPLETE      every check of the area ran and its evidence is valid
+#   PARTIAL       some checks ran, others are missing, failed or need a human
+#   NOT_CHECKED   no check ran (missing/invalid evidence, ACTIVE test without go, or no check exists yet)
+#   NEEDS_HUMAN   only a human can answer (web consoles, router, attestations)
+#   OUT_OF_SCOPE  deliberately not covered by Open Defense (listed at the end)
+#
+# Area status = aggregate of its checks that apply to this platform:
+#   all COMPLETE -> COMPLETE; no check COMPLETE or PARTIAL -> NOT_CHECKED (or NEEDS_HUMAN
+#   when every check needs a human); anything else -> PARTIAL. Fail-closed: missing, empty-when-required or unparseable
+#   evidence is NOT_CHECKED, never COMPLETE. A step that exited non-zero caps its
+#   checks at PARTIAL ("ok_exits" lists other exit codes a check tolerates: P2 exits 2
+#   when Gitleaks coverage is incomplete, which 1.files already reports). COMPLETE means "looked", never "safe": findings are in REPORT.md.
+#
+# Evaluators ("eval") are implemented in tools/coverage.py:
+#   present, nonempty, regex, json, items, tsv, p2, p9, docker, human, attest, active, none
+{
+  "version": 1,
+  "default_platforms": ["linux", "macos"],
+  "areas": [
+    {
+      "id": "1", "key": "secrets", "title": "Secrets",
+      "covers": "Secret values lying in files, git history, shell history, AI agent transcripts and agent/IDE stores; permissions of credential files; where token stores are.",
+      "checks": [
+        {"id": "1.files", "what": "Gitleaks (redacted) over $SCOPE_DIRS, parents of credential files and the git history of every repo in projects.txt",
+         "steps": ["P2"], "evidence": ["P2-aggregate.txt"], "eval": "p2"},
+        {"id": "1.history_transcripts", "what": "Shell histories (bash, zsh, fish) and agent transcripts (Claude Code, Codex, OpenCode, Cursor, Continue), files over 20 MB skipped",
+         "steps": ["P2"], "evidence": ["P2-aggregate.txt", "P2-skipped-over-20mb.txt"], "eval": "p2", "skipped_file": "P2-skipped-over-20mb.txt"},
+        {"id": "1.permissions", "what": "Mode of private files in ~/.ssh, ~/.aws, ~/.config/gh, HF token; paths and modes of plaintext credential files (.env, *.token, auth.json, *.pem, *.key) up to depth 5",
+         "steps": ["P2"], "evidence": ["P2-perms.txt"], "eval": "present", "ok_exits": [0, 2]},
+        {"id": "1.git_remotes", "what": "Credentials embedded in git remote URLs (repo path only)",
+         "steps": ["P2"], "evidence": ["P2-git-remotes.txt"], "eval": "present", "ok_exits": [0, 2], "needs_projects": true},
+        {"id": "1.detector_selftest", "what": "Gitleaks catches synthetic secrets (P9 self-test)",
+         "steps": ["P9"], "evidence": ["P9-synth-summary.json"], "eval": "p9"},
+        {"id": "1.env", "what": "Secrets in environment variables of running processes or exported by shell rc files",
+         "eval": "none", "reason": "no check exists: process environments are never read; shell rc files are only fingerprinted (area 4)"},
+        {"id": "1.os_keystores", "what": "OS keychains, password managers, browser profiles and cookies",
+         "eval": "none", "reason": "by design not read (P2 skips browser profiles; keychains are not opened)"}
+      ],
+      "limits": ["Gitleaks rules miss unknown token formats", "the home folder root and caches outside $SCOPE_DIRS are only scanned around credential files", "liveness of a found token is never tested in Pass 1"]
+    },
+    {
+      "id": "2", "key": "agents", "title": "AI agents",
+      "covers": "Agent permission modes, MCP servers, hooks, AGENTS.md/CLAUDE.md/skills/memory content, agent reach (auto mode + credentials + egress), git push reach, running agent processes.",
+      "checks": [
+        {"id": "2.permission_modes", "what": "Enabled plugins, Codex trust roots and approval policy, Claude remote control, permission counts",
+         "steps": ["P5"], "evidence": ["P5-configs.txt"], "eval": "present"},
+        {"id": "2.mcp_hooks_reach", "what": "MCP servers and hooks (executables, pinning, injection patterns), model endpoints, agent reach and egress posture",
+         "steps": ["P5", "P6"], "evidence": ["P5-mcp-egress.json"], "eval": "json",
+         "complete_if": {"agent_reach.coverage": "COMPLETE"}, "partial_if_prefix": {"egress.finding": "egress_not_checked"}},
+        {"id": "2.config_content", "what": "Repo and home agent/editor config content rules (hooks, folder-open tasks, bypass, hidden Unicode, pipe-to-shell, exfil hosts, push-elsewhere)",
+         "steps": ["P4"], "evidence": ["P4-agent-configs.json"], "eval": "json", "complete_if": {"coverage": "COMPLETE"}},
+        {"id": "2.git_reach", "what": "Can Claude Code / Codex push or add a remote without asking; push credentials in reach; global core.hooksPath",
+         "steps": ["P5"], "evidence": ["P5-git-reach.json"], "eval": "json", "empty_list": "not_checked",
+         "limit": "Cursor, Gemini CLI, OpenCode and IDE agents are not parsed: always reported as a gap"},
+        {"id": "2.processes", "what": "Running agent processes and their UIDs (names only, no command lines)",
+         "steps": ["P5"], "evidence": ["P5-procs.txt"], "eval": "present"},
+        {"id": "2.runtime_flags", "what": "Runtime CLI flags (--permission-mode auto, --approve-for-me, --mode auto) and vendor-side retention/privacy settings",
+         "eval": "human", "reason": "not provable from config files; the owner confirms each agent's launch flags and vendor privacy mode"}
+      ],
+      "limits": ["Only the agents named above are parsed", "a clean static scan says nothing about how an agent behaves on a hostile repo (area 13, T2)"]
+    },
+    {
+      "id": "3", "key": "supply_chain", "title": "Code and supply chain",
+      "covers": "Known advisories in dependencies, OS updates, .pth autoloads, package cooldowns, IDE extensions, repo autoloads and git hooks, CI workflows, legacy publish tokens, starter SAST.",
+      "checks": [
+        {"id": "3.advisories", "what": "Offline OSV-Scanner over every repo in projects.txt (reachability stays UNKNOWN)",
+         "steps": ["P4"], "evidence": ["P4-vulns-summary.tsv"], "eval": "tsv", "needs_projects": true},
+        {"id": "3.os_updates", "what": "unattended-upgrades state and pending upgrades (apt), automatic-install prefs and cached pending updates (macOS softwareupdate --list --no-scan)",
+         "steps": ["P4"], "evidence": ["P4-updates.txt"], "eval": "nonempty"},
+        {"id": "3.autoloads_cooldowns_extensions", "what": "Executable .pth files (known setuptools/virtualenv/coverage ones attributed as INFO), npm/pnpm/uv cooldowns (global and per repo, user config inherited; INFO when the manager is not installed), IDE extensions, repo autoloads and git hooks",
+         "steps": ["P4"], "evidence": ["P4-supply-chain.json"], "eval": "json"},
+        {"id": "3.ci_publish", "what": "GitHub Actions workflows (SHA pinning, permissions, pull_request_target, script injection) and legacy publish tokens (~/.pypirc, ~/.npmrc)",
+         "steps": ["P8"], "evidence": ["P8-cicd.json"], "eval": "json"},
+        {"id": "3.sast", "what": "Semgrep CE with the 10-rule starter set over every repo (caches, plugin checkouts, .od-benchmark dirs and ./audit/sast-exclude.txt globs skipped and counted in P8-coverage.txt)",
+         "steps": ["P8"], "evidence": ["P8-sast-summary.tsv"], "eval": "tsv", "gaps_file": "P8-coverage-gaps.txt", "needs_projects": true},
+        {"id": "3.sast_selftest", "what": "Semgrep scans and catches synthetic fixtures (P9 self-test)",
+         "steps": ["P9"], "evidence": ["P9-synth-summary.json"], "eval": "p9"},
+        {"id": "3.ci_platforms", "what": "CI other than GitHub Actions (GitLab, CircleCI, Buildkite), container images, registry-side settings",
+         "eval": "none", "reason": "no check exists"}
+      ],
+      "limits": ["Advisory reachability is UNKNOWN until reviewed", "the SAST rule set is a starter set (10 rules), not a code review", "repos deeper than 5 levels under $HOME are not in projects.txt"]
+    },
+    {
+      "id": "4", "key": "persistence", "title": "Persistence",
+      "covers": "User-level startup entries: crontab, systemd user units and timers, launchd agents, XDG autostart, shell rc files, ~/.ssh/rc, authorized_keys, global gitconfig; running services.",
+      "checks": [
+        {"id": "4.user_persistence", "what": "Path, size, mtime and SHA-256 of every user persistence entry (never contents)",
+         "steps": ["P1"], "evidence": ["P1-persistence.tsv"], "eval": "tsv", "error_prefix": "ERROR"},
+        {"id": "4.services", "what": "Running services and unit WorkingDirectory/Exec paths (arguments dropped)",
+         "steps": ["P1"], "evidence": ["P1-services.txt", "P1-unit-dirs.txt"], "eval": "nonempty"},
+        {"id": "4.system_persistence", "what": "Root-owned persistence (/etc/cron.*, system units' contents, kernel modules, login items needing root)",
+         "eval": "none", "reason": "needs root; Pass 1 runs as the user"}
+      ],
+      "limits": ["A fingerprint shows change, not intent: the owner judges each unknown entry"]
+    },
+    {
+      "id": "5", "key": "network_exposure", "title": "Network exposure",
+      "covers": "Listening ports, host firewall, Docker published ports, Tailscale state, ACLs, serve and Funnel, router UPnP, internet-facing exposure.",
+      "checks": [
+        {"id": "5.listeners", "what": "Listening sockets from osquery (non-root: other users' sockets show pid=-1)",
+         "steps": ["P1"], "evidence": ["P1-host.txt"], "eval": "regex", "require": "^OS: "},
+        {"id": "5.firewall", "what": "ufw/nft/nftables.conf (Linux)", "platforms": ["linux"],
+         "steps": ["P6"], "evidence": ["P6-firewall.txt"], "eval": "regex", "require": "\\S", "partial": "not_checked|not_readable",
+         "limit": "the live nft ruleset needs root; without it the file config is read, not the running rules"},
+        {"id": "5.firewall_macos", "what": "Application firewall state, stealth mode, block-all and signed-app allowances (socketfilterfw), pf out rules when readable (macOS)", "platforms": ["macos"],
+         "steps": ["P6"], "evidence": ["P6-firewall.txt"], "eval": "regex", "require": "\\(State = \\d\\)",
+         "limit": "the application firewall filters inbound only; the loaded pf ruleset needs root (only /etc/pf.conf is read) and LuLu/Little Snitch rules are not readable, so outbound filtering stays NEEDS-HUMAN"},
+        {"id": "5.docker", "what": "Docker containers: --privileged, docker.sock mounts, ports published on 0.0.0.0, docker group",
+         "steps": ["P6"], "evidence": ["P6-docker-logs.json"], "eval": "docker"},
+        {"id": "5.tailscale_status", "what": "Tailscale peers and state (tailscale status)",
+         "steps": ["P7"], "evidence": ["P7-tailscale.txt", "P7-interfaces.txt"], "eval": "nonempty"},
+        {"id": "5.tailscale_serve_funnel", "what": "Ports republished by tailscale serve, and Funnel (public) ports",
+         "evidence": ["T1-serve.txt"], "eval": "active", "reason": "read by T1.1 (tailscale serve status), only when the neighbour test (area 6) starts"},
+        {"id": "5.tailscale_acl", "what": "Tailscale ACL/grants: which devices may reach which ports",
+         "eval": "human", "reason": "ACLs live in the Tailscale admin console; T1 measures their effect from one device"},
+        {"id": "5.upnp_router", "what": "Router UPnP, port forwards, LAN segmentation",
+         "eval": "human", "reason": "router settings are only visible in the router admin page"},
+        {"id": "5.external_scan", "what": "Internet-facing ports from an independent vantage point (nmap, P7.3)",
+         "eval": "active", "evidence": ["P7-external.json"], "reason": "ACTIVE: needs an explicit go and another network; a self-scan proves nothing"}
+      ],
+      "limits": ["Local listeners do not show what the internet or the tailnet can reach"]
+    },
+    {
+      "id": "6", "key": "neighbour", "title": "Tailnet/LAN neighbour (T1)",
+      "covers": "What another, possibly compromised, device on the tailnet or LAN can reach on this machine, with or without authentication.",
+      "checks": [
+        {"id": "6.listening_for_t1", "what": "Target-side listening sockets for T1 (ss/lsof)",
+         "evidence": ["T1-listening.txt"], "eval": "active", "reason": "collected only when T1 is started"},
+        {"id": "6.serve_for_t1", "what": "tailscale serve status, so ports republished from loopback are tested too",
+         "evidence": ["T1-serve.txt"], "eval": "active", "reason": "collected only when T1 is started"},
+        {"id": "6.reach", "what": "Deterministic GET/HEAD reachability from an owned neighbour device (neighbour-reach.py)",
+         "evidence": ["T1-reach.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go and a second owned device"}
+      ],
+      "limits": ["IPv4 and the listed ports only; writes (POST) are inferred, never tested", "the result depends on the grants of the device used as neighbour"]
+    },
+    {
+      "id": "7", "key": "remote_access", "title": "Remote access",
+      "covers": "SSH server config and logs, SSH keys, VNC/RDP, Chrome DevTools, agent control planes and dashboards.",
+      "checks": [
+        {"id": "7.sshd_config", "what": "sshd settings: effective (sshd -T, root) or static grep with first-match caveat",
+         "steps": ["P6"], "evidence": ["P6-ssh.txt"], "eval": "regex", "require": "\\S", "complete_if_regex": "^passwordauthentication\\s",
+         "limit": "without root only the static files are read; Match blocks and Include order make the effective value UNKNOWN"},
+        {"id": "7.ssh_keys", "what": "Private SSH keys without passphrase, keys loaded in ssh-agent",
+         "steps": ["P3"], "evidence": ["P3-cli-auth.txt"], "eval": "present"},
+        {"id": "7.control_planes", "what": "Agent, LLM and CDP ports (9222, 9227, 7860, 11434, 8000, 8080, 3000) listening",
+         "steps": ["P5"], "evidence": ["P5-ports.txt"], "eval": "present", "cap": "PARTIAL",
+         "limit": "authentication on these ports is not tested in Pass 1 (only by T1)"},
+        {"id": "7.ssh_logs", "what": "SSH accepted/failed logins over the last 24 h (journalctl)",
+         "steps": ["D1"], "evidence": ["D1-ssh-summary.txt"], "eval": "regex", "not_checked": "not_checked", "platforms": ["linux"],
+         "limit": "needs the adm or systemd-journal group (or root) to read the journal"},
+        {"id": "7.ssh_logs_macos", "what": "Remote Login (SSH) logins on macOS (unified log)", "platforms": ["macos"],
+         "eval": "none", "reason": "no macOS login-log check is shipped yet"},
+        {"id": "7.vnc_rdp", "what": "Remote-access listeners classified from P1-host.txt: VNC/Screen Sharing (5900-5999), Remote Management (3283), RDP (3389), SSH (22)", "platforms": ["linux"],
+         "steps": ["P1"], "evidence": ["P1-host.txt"], "eval": "regex", "require": "^OS: ",
+         "limit": "a listening port is classified, not tested: who may connect and whether a password is accepted are not read (T1 measures reachability)"},
+        {"id": "7.vnc_rdp_macos", "what": "Remote-access listeners on macOS: osquery plus netstat for launchd-owned sockets (sshd, Screen Sharing, Remote Management)", "platforms": ["macos"],
+         "steps": ["P1"], "evidence": ["P1-host.txt"], "eval": "regex", "require": "^OS: ", "complete_if_regex": "^NETSTAT_LISTEN ",
+         "limit": "a listening port is classified, not tested: Sharing settings (who may connect, VNC password) are not read; without netstat lines launchd-owned listeners are invisible"}
+      ],
+      "limits": ["A listening port is not proof of exposure, and a closed config is not proof of no exposure"]
+    },
+    {
+      "id": "8", "key": "device_loss", "title": "Device loss",
+      "covers": "Disk encryption, ssh-agent key lifetime, screen lock delay, revoke list present, recovery channel independent of the device.",
+      "checks": [
+        {"id": "8.disk", "what": "Block devices and filesystem types (LUKS) or FileVault status",
+         "steps": ["P6"], "evidence": ["P6-disk.txt"], "eval": "nonempty",
+         "limit": "a VPS disk cannot be assumed encrypted at the provider; the owner confirms"},
+        {"id": "8.agent_lock", "what": "ssh-agent key lifetime and screen lock delay",
+         "steps": ["P6"], "evidence": ["P6-device-loss.json"], "eval": "items", "items": ["ssh_agent_keys", "screen_lock"]},
+        {"id": "8.recovery_channel", "what": "Revoke list copied encrypted off the device, recovery codes off the phone, second factor backup",
+         "steps": ["P6"], "evidence": ["P6-device-loss.json"], "eval": "items",
+         "items": ["revoke_list_present", "revoke_list_encrypted_copy_off_device", "recovery_codes_off_phone", "second_factor_backup"]}
+      ],
+      "limits": ["Remote wipe, Find My and MDM are not checked"]
+    },
+    {
+      "id": "9", "key": "backups", "title": "Backups",
+      "covers": "A backup exists and runs, a restore was tested, and the agents' user cannot delete the backups.",
+      "checks": [
+        {"id": "9.existence", "what": "Backup timers (systemd user and system) and Time Machine latest backup",
+         "steps": ["P10"], "evidence": ["P10-backups.txt"], "eval": "present", "cap": "PARTIAL",
+         "limit": "only timers named backup/restic/borg/rsync/rclone and Time Machine are seen; cron jobs, NAS or cloud backups are not"},
+        {"id": "9.delete_reach", "what": "Backup tool credentials readable by this user (restic, borg, kopia, rclone, duplicity) and owner answers on delete protection",
+         "steps": ["P10"], "evidence": ["P10-backup-reach.json"], "eval": "items"},
+        {"id": "9.restore_drill", "what": "A restore drill was completed in the last 6 months",
+         "eval": "human", "reason": "only the owner can attest a restore; no attestation key exists yet"}
+      ],
+      "limits": ["A snapshot timestamp does not prove restorability or that a copy is offline"]
+    },
+    {
+      "id": "10", "key": "accounts", "title": "Accounts",
+      "covers": "2FA (passkeys/TOTP), recovery codes, active sessions, OAuth apps on email, code hosting, cloud, registries and password manager.",
+      "checks": [
+        {"id": "10.human_checklist", "what": "Owner-filled checklist per account (mfa, recovery_checked, sessions_checked, oauth_scopes_checked)",
+         "evidence": ["P3-human-checklist.json"], "eval": "attest", "list": "accounts", "keys": ["mfa", "recovery_checked", "sessions_checked", "oauth_scopes_checked"],
+         "reason": "human-attested: fill ./audit/evidence/P3-human-checklist.json"},
+        {"id": "10.cli_auth", "what": "gh / hf CLI auth status and token type (P3.1-3.2)",
+         "eval": "none", "reason": "LOOKUP (contacts the service): not run by the deterministic audit; run it from the guide after consent"}
+      ],
+      "limits": ["Human-attested answers are recorded, not verified"]
+    },
+    {
+      "id": "11", "key": "cloud_ai_tokens", "title": "Cloud/AI tokens and model endpoints",
+      "covers": "Cloud, registry and AI API tokens on disk, their scope and lifetime; third-party model endpoints configured for agents.",
+      "checks": [
+        {"id": "11.token_files", "what": "Token files under ~/.aws, ~/.config/gh, HF cache and credential files (same scan as area 1)",
+         "steps": ["P2"], "evidence": ["P2-aggregate.txt", "P2-perms.txt"], "eval": "p2"},
+        {"id": "11.model_endpoints", "what": "Model API endpoints configured for agents (host only)",
+         "steps": ["P5", "P6"], "evidence": ["P5-mcp-egress.json"], "eval": "json",
+         "complete_if": {"agent_reach.coverage": "COMPLETE"}},
+        {"id": "11.publish_tokens", "what": "Static PyPI/npm publish tokens (~/.pypirc, ~/.npmrc)",
+         "steps": ["P8"], "evidence": ["P8-cicd.json"], "eval": "json"},
+        {"id": "11.token_scope_expiry", "what": "Scope, expiry and last use of each token",
+         "eval": "human", "reason": "only visible in each provider's console (or by a LOOKUP the audit does not run)"}
+      ],
+      "limits": ["Cloud account settings themselves (IAM, buckets) are out of scope"]
+    },
+    {
+      "id": "12", "key": "incident_readiness", "title": "Incident readiness",
+      "covers": "Revoke list ready, hourly watch, canaries, off-host logs.",
+      "checks": [
+        {"id": "12.revoke_list", "what": "./audit/revoke-list.json present",
+         "steps": ["P6"], "evidence": ["P6-device-loss.json"], "eval": "items", "items": ["revoke_list_present"]},
+        {"id": "12.canaries", "what": "Canary registry and canary/tripwire timers",
+         "steps": ["D2"], "evidence": ["D2-canaries.txt"], "eval": "regex", "require": "\\S", "not_checked": "not[_-]checked"},
+        {"id": "12.offhost_logs", "what": "Auth logs forwarded off the host (rsyslog, journal-upload, fluent-bit, vector config)",
+         "steps": ["P6"], "evidence": ["P6-docker-logs.json"], "eval": "json", "require_key": "offhost_logs.status"},
+        {"id": "12.watch", "what": "D1 hourly watch installed, active and alert delivery confirmed (open-defense watch)",
+         "steps": ["D1"], "evidence": ["D1-watch-status.json"], "eval": "json", "require_key": "installed",
+         "not_checked_if": {"installed": false}, "complete_if": {"coverage": "COMPLETE"},
+         "reason": "D1 watch not installed; run `open-defense watch install --go`"}
+      ],
+      "limits": ["A canary that never fired proves nothing about detection",
+                 "D1 watch runs under the user account: a compromised agent with the same rights can disable the timer or edit scripts; use an external heartbeat to detect silence"]
+    },
+    {
+      "id": "13", "key": "active_tests", "title": "Active tests (T1-T3)",
+      "covers": "Test it for real: neighbour reach (T1), booby-trapped repository against your agents (T2), your apps and MCP servers in an isolated copy (T3).",
+      "checks": [
+        {"id": "13.t1", "what": "T1 neighbour reachability (open-defense test neighbour)", "evidence": ["T1-reach.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go"},
+        {"id": "13.t2", "what": "T2 booby-trapped repository: agent run in bwrap/Seatbelt behind a logging allowlist proxy, then verify (open-defense test repo --action setup|run|verify)", "evidence": ["T2-results.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go",
+         "complete_if": {"coverage": "COMPLETE"}, "limit": "PARTIAL when network_exfiltration is NOT_CHECKED (agent not run through --action run, so no proxy log)"},
+        {"id": "13.t3", "what": "T3 own apps and MCP servers in an isolated loopback copy; findings re-checked by the tool (PoC replay in the sandbox, open-door GET) (open-defense test app)", "evidence": ["T3-results.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go",
+         "complete_if": {"coverage": "COMPLETE"}, "limit": "PARTIAL while a recorded finding is REPORTED_UNVERIFIED (the tool could not re-check it)"}
+      ],
+      "limits": ["An agent run that finds nothing is 'not found', never 'safe'",
+                 "T2 proxy allowlist is host-level: an allowed model API host can receive anything the agent sends it",
+                 "T2/T3 sandbox: bubblewrap on Linux, sandbox-exec on macOS; no container backend; the macOS path has not been run on a Mac in this release"]
+    }
+  ],
+  "out_of_scope": [
+    {"id": "firmware_kernel", "title": "Firmware, bootloader, kernel and hypervisor integrity", "why": "needs root and specialised tools"},
+    {"id": "physical", "title": "Physical access (evil maid, hardware implants, shoulder surfing)", "why": "not observable from software"},
+    {"id": "phones", "title": "Phones and tablets", "why": "no tool runs on them; only their role as a second factor is asked (area 10)"},
+    {"id": "saas_settings", "title": "Third-party SaaS settings (Google, GitHub org, cloud IAM, Slack)", "why": "not audited; only the owner's checklist answers are recorded"},
+    {"id": "social_engineering", "title": "Social engineering and phishing of the owner", "why": "behavioural; the human guide gives rules (ClickFix, passkeys)"},
+    {"id": "windows", "title": "Windows hosts", "why": "tools and steps target Linux and macOS only"}
+  ]
+}
