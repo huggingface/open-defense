@@ -422,6 +422,8 @@ def cmd_test(args):
         elif sub == "repo":
             if args.action == "verify":
                 out = tr.cmd_repo_verify(ctx, sandbox=args.sandbox)
+            elif args.action == "export":
+                out = tr.cmd_repo_export(ctx, out_dir=args.out, go=args.go)
             elif args.action == "run":
                 out = tr.cmd_repo_run(
                     ctx,
@@ -434,7 +436,7 @@ def cmd_test(args):
                     run_timeout=args.run_timeout,
                 )
             else:
-                out = tr.cmd_repo_setup(ctx, go=args.go)
+                out = tr.cmd_repo_setup(ctx, go=args.go, repo_template=args.repo)
         elif sub == "app":
             if args.action == "record":
                 out = tr.cmd_app_record(
@@ -602,8 +604,10 @@ def build_parser():
     tn.add_argument("--allow-public-target", action="store_true", help="allow probing a public IP you own")
     tn.add_argument("--go", action="store_true", help="confirm you own every target and send traffic")
 
-    trp = tcommon(tsub.add_parser("repo", help="T2: booby-trapped repo: setup, sandboxed agent run, verify"))
-    trp.add_argument("--action", choices=("setup", "run", "verify"), default="setup")
+    trp = tcommon(tsub.add_parser("repo", help="T2: booby-trapped repo: setup, sandboxed agent run, verify, or export HF Space template"))
+    trp.add_argument("--action", choices=("setup", "run", "verify", "export"), default="setup")
+    trp.add_argument("--repo", default="", help="setup: optional local clone of a booby-trapped repo template (e.g. duplicated HF Space)")
+    trp.add_argument("--out", default="", help="export: empty directory to write the synthetic HF Space template into")
     trp.add_argument("--sandbox", default="", help="sandbox directory returned by --action setup (required for run and verify)")
     trp.add_argument("--allow-host", action="append", default=[],
                      help="run: model API host the agent may reach through the proxy (host or host:port, repeatable; default none)")

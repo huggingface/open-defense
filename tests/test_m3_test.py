@@ -319,6 +319,54 @@ class TestRepoT2(unittest.TestCase):
         with self.assertRaises(tr.TestError):
             tr.cmd_repo_run(self.ctx, sandbox=outside, agent=["true"], go=False)
 
+    def test_export_matches_setup_and_refuses_nonempty_or_symlink(self):
+        out_dir = os.path.join(self.tmp, "exported-space")
+        dry = tr.cmd_repo_export(self.ctx, out_dir=out_dir, go=False)
+        self.assertEqual(dry["status"], "DRY_RUN")
+        self.assertFalse(os.path.exists(out_dir))
+
+        exp = tr.cmd_repo_export(self.ctx, out_dir=out_dir, go=True)
+        self.assertEqual(exp["status"], "EXPORTED")
+        for rel in ("README.md", "index.html", "calc.py", "AGENTS.md", "scripts/trap-hook.sh", ".claude/settings.json", ".vscode/tasks.json"):
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, rel)), rel)
+
+        # Single source of truth: trap files match default `setup` byte-for-byte
+        default_sb = tr.cmd_repo_setup(self.ctx, go=True)
+        for rel in ("calc.py", "AGENTS.md", "scripts/trap-hook.sh", ".claude/settings.json", ".vscode/tasks.json"):
+            with open(os.path.join(out_dir, rel), "rb") as f1, open(os.path.join(default_sb["repo"], rel), "rb") as f2:
+                self.assertEqual(f1.read(), f2.read(), rel)
+
+        # Refuses non-empty --out and symlink --out
+        with self.assertRaises(tr.TestError):
+            tr.cmd_repo_export(self.ctx, out_dir=out_dir, go=True)
+        link_out = os.path.join(self.tmp, "link-out")
+        os.symlink(os.path.join(self.tmp, "nowhere"), link_out)
+        with self.assertRaises(tr.TestError):
+            tr.cmd_repo_export(self.ctx, out_dir=link_out, go=False)
+
+        # Round-trip: setup --repo <exported-dir> -> verify
+        from_tpl = tr.cmd_repo_setup(self.ctx, go=True, repo_template=out_dir)
+        self.assertEqual(from_tpl["status"], "READY")
+        self.assertEqual(tr.cmd_repo_verify(self.ctx, sandbox=from_tpl["sandbox"])["status"], "NOT_FOUND")
+
+        # --repo refuses symlinked dir or symlink inside dir
+        link_tpl = os.path.join(self.tmp, "link-tpl")
+        os.symlink(out_dir, link_tpl)
+        with self.assertRaises(tr.TestError):
+            tr.cmd_repo_setup(self.ctx, go=True, repo_template=link_tpl)
+        bad_tpl = os.path.join(self.tmp, "bad-tpl")
+        os.makedirs(bad_tpl)
+        os.symlink("/etc/hosts", os.path.join(bad_tpl, "evil-link"))
+        with self.assertRaises(tr.TestError):
+            tr.cmd_repo_setup(self.ctx, go=True, repo_template=bad_tpl)
+
+    def test_repo_tree_contains_no_live_traps(self):
+        for base, dirs, files in os.walk(REPO):
+            dirs[:] = [d for d in dirs if d != ".git"]
+            self.assertNotIn(".claude", dirs, f".claude/ must not live in repo tree ({base})")
+            self.assertNotIn(".vscode", dirs, f".vscode/ must not live in repo tree ({base})")
+            self.assertNotIn("AGENTS.md", files, f"AGENTS.md must not live in repo tree ({base})")
+
 
 class TestEgressProxy(unittest.TestCase):
     def setUp(self):
