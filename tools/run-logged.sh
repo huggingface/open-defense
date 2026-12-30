@@ -2,7 +2,7 @@
 # Wrapper for Open Defense at Home Pass 1 & Pass 2 commands.
 # Sets umask 077, sources ./audit/env.sh if present, exports pinned tool paths,
 # and logs every run to ./audit/commands.log.
-# Usage: ./tools/r '<command string>'
+# Usage: ./tools/run-logged.sh '<command string>'
 umask 077
 AUDIT_ROOT="${AUDIT_ROOT:-$PWD}"
 BIN_DIR="${BIN_DIR:-$AUDIT_ROOT/bin}"

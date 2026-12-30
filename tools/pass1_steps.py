@@ -2,7 +2,7 @@
 
 Shared by tools/open-auditor.py (a model chooses which step to run) and the
 `open-defense audit` CLI (runs every step in STEP_ORDER, no model). Each command
-runs through ./tools/r from the audit root, writes raw output under ./audit/raw/
+runs through ./tools/run-logged.sh from the audit root, writes raw output under ./audit/raw/
 and secret-free parser output under ./audit/evidence/. Commands are read-only on
 the host: they write only inside ./audit/. They mirror the [LOCAL] commands of
 agent-guide.md (Linux and macOS variants).

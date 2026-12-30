@@ -135,11 +135,11 @@ class Bug1TailscaleLookup(Base):
 
     def test_agent_guide_p7_and_t1_use_lookup(self):
         for evidence in ("P7-tailscale.txt", "T1-serve.txt", "T1-tailscale.txt", "P7-tailscale.json"):
-            lines = [l for l in GUIDE.splitlines() if evidence in l and l.startswith("./tools/r")]
+            lines = [l for l in GUIDE.splitlines() if evidence in l and l.startswith("./tools/run-logged.sh")]
             self.assertTrue(lines, evidence)
             for l in lines:
                 self.assertIn("/Applications/Tailscale.app/Contents/MacOS/Tailscale", l, evidence)
-        self.assertNotIn("./tools/r '(tailscale serve status", GUIDE)
+        self.assertNotIn("./tools/run-logged.sh '(tailscale serve status", GUIDE)
 
 
 class Bug2RemoteAccessListeners(Base):
@@ -419,7 +419,7 @@ class Bug8GitleaksFlags(unittest.TestCase):
             self.assertTrue(calls, sid)
             for c in calls:
                 self.assertIn("--no-banner --no-color", c, sid)
-        guide_calls = [l for l in GUIDE.splitlines() if l.startswith("./tools/r") and '"$GITLEAKS" ' in l and " dir " in l]
+        guide_calls = [l for l in GUIDE.splitlines() if l.startswith("./tools/run-logged.sh") and '"$GITLEAKS" ' in l and " dir " in l]
         self.assertGreaterEqual(len(guide_calls), 4)
         for l in guide_calls:
             self.assertIn('"$GITLEAKS" --no-banner --no-color dir', l)

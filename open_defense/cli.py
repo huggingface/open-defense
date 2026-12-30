@@ -82,7 +82,7 @@ def install_tools_copy(src_tools, dest_root):
         os.chmod(base, 0o700)
         for fn in files:
             p = os.path.join(base, fn)
-            exe = fn.endswith((".sh", ".py")) or fn == "r"
+            exe = fn.endswith((".sh", ".py"))
             os.chmod(p, 0o700 if exe else 0o600)
     with open(os.path.join(dest, MANAGED_MARKER), "w") as f:
         f.write("managed by open-defense; replaced on every run\n")
@@ -193,7 +193,7 @@ def step_env(workdir, tools_dir):
 
 def run_steps(workdir, tools_dir, steps_mod, timeout, log=print):
     env = step_env(workdir, tools_dir)
-    r = os.path.join(workdir, "tools", "r")
+    r = os.path.join(workdir, "tools", "run-logged.sh")
     results = {}
     for sid in steps_mod.STEP_ORDER:
         logp = os.path.join(workdir, "audit", "raw", "steps", f"{sid}.log")

@@ -416,7 +416,7 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             dest = cli.install_tools_copy(TOOLS, td)
             cli.install_tools_copy(TOOLS, td)  # managed copy is refreshed
-            self.assertTrue(os.access(os.path.join(dest, "r"), os.X_OK))
+            self.assertTrue(os.access(os.path.join(dest, "run-logged.sh"), os.X_OK))
             self.assertEqual(os.stat(os.path.join(dest, "rules.yml")).st_mode & 0o777, 0o600)
             self.assertFalse(os.path.exists(os.path.join(dest, "__pycache__")))
 

@@ -9,7 +9,7 @@ spec=importlib.util.spec_from_file_location('open_auditor_review',script)
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 with tempfile.TemporaryDirectory(prefix='open-auditor-review-') as tmp:
  d=Path(tmp);(d/'tools').mkdir();(d/'audit/raw').mkdir(parents=True);(d/'audit/evidence').mkdir()
- shutil.copyfile(root/'tools/r',d/'tools/r');(d/'tools/r').chmod(0o700)
+ shutil.copyfile(root/'tools/run-logged.sh',d/'tools/run-logged.sh');(d/'tools/run-logged.sh').chmod(0o700)
  missing=str(d/'bin/not-installed-gitleaks')
  missing_allows=m.gitleaks_clean(missing,'Harmless synthetic text')
  cmd='python3 -c "from pathlib import Path; Path(\'outside-audit.txt\').write_text(\'synthetic marker\')"'

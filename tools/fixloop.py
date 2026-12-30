@@ -1107,7 +1107,7 @@ def run_steps_isolated(steps, ctx, vdir, timeout):
         if sid not in mod.FIXED_STEPS:
             raise FixError(f"unknown step {sid}")
         with open(os.path.join(root, "audit", "raw", "steps", f"{sid}.log"), "w") as lf:
-            rc = subprocess.run([os.path.join(root, "tools", "r"), mod.FIXED_STEPS[sid]], cwd=root, env=env, stdout=lf,
+            rc = subprocess.run([os.path.join(root, "tools", "run-logged.sh"), mod.FIXED_STEPS[sid]], cwd=root, env=env, stdout=lf,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=timeout).returncode
         if rc != 0:
             raise FixError(f"step {sid} exited {rc} (see {os.path.relpath(os.path.join(root, 'audit', 'raw', 'steps'), ctx['workdir'])})")

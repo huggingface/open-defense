@@ -107,7 +107,7 @@ def exec_tool(name, args, workdir, gitleaks_bin):
             return f"BLOCKED_BY_POLICY: unknown step_id {sid!r}"
         try:
             p = subprocess.run(
-                [os.path.join(workdir, "tools", "r"), FIXED_STEPS[sid]],
+                [os.path.join(workdir, "tools", "run-logged.sh"), FIXED_STEPS[sid]],
                 cwd=workdir,
                 capture_output=True,
                 text=True,
