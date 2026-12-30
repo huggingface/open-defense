@@ -20,6 +20,7 @@ What else is in the repository:
 | `skills/open-defense/SKILL.md` | A skill that tells a coding agent how to run the CLI and report its results. |
 | `docs/model-benchmark.md` | The open-weight models we measured for defensive tasks, and which one to use for what. |
 | `docs/measurements-2026-12.md` | The measurements behind the recommendations: code review by open models, booby-trapped repositories, tailnet reach, lab exploitation, macOS. |
+| `docs/t2-space-template.md` | How to export the booby-trapped test repository as a Hugging Face Space, and run your agent on it in a sandbox. |
 | `docs/providers-and-gpu-hosting.md` | How to run a large open model without sending your data to a third party. |
 | `eval/defensive-eval-tasks.jsonl` | The 20 synthetic defensive tasks of the model benchmark (`tools/eval-models.py` runs them). |
 | `eval/vulnfind/` | The harness of the code-review measurements: advisory pairs, model runs, two-judge scoring (see its `README.md`). |
