@@ -32,9 +32,7 @@ If you answered **no** or **not sure** to any of these, start with Pass 1.
 
 ## Why now
 
-- **Coding agents run with your user rights, usually without meaningful oversight.** Users approve 97% of permission prompts, and in Anthropic's testing people clicking through them caught only 13.6% of dangerous commands ([Anthropic](https://claude.com/blog/auto-mode-default-in-claude-code)). If untrusted text steers your agent, it inherits everything your account can reach.
-- **Developer machines and CI pipelines are active targets.** Attackers hide commands in agent config files, hijack AI bots in CI, and steal publishing tokens. Google documented a state-backed group backdooring Claude Code through its settings file alongside end-to-end AI-run attacks ([Google](https://cloud.google.com/blog/topics/threat-intelligence/agentic-threat-activity-crosses-a-significant-threshold)).
-- **Unpatched services and stolen tokens drive most compromises.** In Verizon's 2026 breach report, exploited vulnerabilities became the top initial vector (31%), ahead of phishing (16%) and stolen credentials (13%) ([DBIR 2026](https://www.verizon.com/business/resources/executivebriefs/2026-dbir-executive-summary.pdf)). On developer machines, live tokens are what automated worms look for first.
+Coding agents run with your user rights and little real oversight: users approve 97% of permission prompts and caught only 13.6% of dangerous commands in Anthropic's testing ([Anthropic](https://claude.com/blog/auto-mode-default-in-claude-code)). Meanwhile, exploited vulnerabilities became the top initial breach vector in Verizon's 2026 report (31%, ahead of 16% phishing and 13% stolen credentials, [DBIR 2026](https://www.verizon.com/business/resources/executivebriefs/2026-dbir-executive-summary.pdf)), and Google documented state-backed backdoors placed directly in Claude Code settings alongside end-to-end AI-run attacks ([Google](https://cloud.google.com/blog/topics/threat-intelligence/agentic-threat-activity-crosses-a-significant-threshold)).
 
 Public incidents from 2026:
 
@@ -44,7 +42,8 @@ Public incidents from 2026:
 | **"Clinejection" (February 2026).** Prompt injection in a GitHub issue title steered an AI triage bot in Cline's CI, poisoned the build cache, leaked the npm token, and shipped a malicious `cline` release ([advisory](https://github.com/cline/cline/security/advisories/GHSA-9ppg-jx86-fqw7), [write-up](https://adnanthekhan.com/posts/clinejection/)). | Do not give publish or write tokens to bots that read issues or PR comments. |
 | **keyv and sibling packages (August 2026).** A poisoned npm release with valid provenance committed a `.claude/settings.json` hook and a `.vscode/tasks.json` task, so opening the repo or starting the agent ran the payload. A watcher reacted as soon as the stolen token was revoked ([Snyk](https://snyk.io/blog/inside-keyv-npm-compromise-preinstall-malware-trusted-provenance-ide-hooks/)). | Treat repo agent configs as startup scripts, do not equate provenance with safety, and cut network access before revoking tokens. |
 | **Malicious agent skills (June 2026).** Public marketplace skills passed malware scans because they contained no binary payload, only instructions telling the agent what to do ([Unit 42](https://unit42.paloaltonetworks.com/openclaw-ai-supply-chain-risk/)). | Keep your skill list small and read every skill before installing it. |
-| **A representative Linux server and Mac (December 2026).** A first audit of a typical developer server running coding agents found live tokens in agent conversation logs, an agent dashboard reachable without a password from other devices on the private network, and dozens of credential files readable by every agent. The guided fix loop closed every critical, high, and medium finding in about two days, each change re-tested and reversible. On macOS, the usual suspects are remote screen sharing left on, the firewall off and system updates left waiting. | Default setups pile up exposure without anyone noticing; run a full inventory, then close items a few minutes at a time. |
+
+**When we applied these recommendations to a real developer setup** (a Linux server running coding agents and a Mac), we observed live tokens sitting in agent conversation logs, an agent dashboard reachable without a password from other devices on the private network, dozens of credential files readable by every agent, and on macOS remote screen sharing left on, the firewall off, and system updates waiting. The guided fix loop closed every critical, high, and medium finding on the server in about two days, each change re-tested and reversible.
 
 ---
 
@@ -63,7 +62,7 @@ uvx --from git+https://github.com/huggingface/open-defense@v1.4.4 open-defense a
 
 **Scan depth:**
 
-- **Level 1 (default):** local deterministic tools, zero model cost, every blind spot listed. Optional add-ons documented in `agent-guide.md`: Bumblebee (inventory), depx (malicious packages), NVIDIA SkillEvaluator (skills), Hugging Face safeagents (agent-log secrets), and gh-secure (GitHub settings).
+- **Level 1 (default):** local deterministic tools, zero model cost; reports which of its 13 coverage areas were complete, partial, or skipped. Optional add-ons documented in `agent-guide.md`: Bumblebee (inventory), depx (malicious packages), NVIDIA SkillEvaluator (skills), Hugging Face safeagents (agent-log secrets), and gh-secure (GitHub settings).
 - **Level 2 (focused review):** a model reviews high-risk components or changed files, and new skills run in a throwaway sandbox.
 - **Level 3 (deep review):** a full repository or set of services, with every serious finding re-checked. Levels 2 and 3 send code to a model provider and can cost real money (Vercel's DeepSec estimates $500 to $1,200 for 2,000 files on a frontier model, before re-checking), so start with a small pilot and a hard budget cap. A stopped scan reports what it did not cover.
 
@@ -103,7 +102,10 @@ The audit centers on one practical question: **if untrusted input steered your a
 **Set up once before anything happens (~30 minutes):**
 
 - 🛡️ **Hourly watch (D1).** `open-defense watch install --go` compares your machine against the post-audit snapshot: new listening ports, unknown tailnet peers, new startup entries or agent settings, and failed logins. If a check fails to run, it alerts on that too. 👤 Confirm once that the test alert reaches your phone. Because it runs under your account, an attacker or agent with your rights could switch it off; pair it with an external check that warns if the watch goes silent.
-- 🛡️ **Decoys (D2).** Synthetic honeyfiles (detect edits/deletions locally) plus optional self-hosted canary tokens that alert when used. Attackers and hijacked agents probe everything they find.
+- 🛡️ **Decoy files and canary tokens (D2).** Three distinct tools are often confused:
+  - **Decoy file (local honeyfile):** a synthetic credential file placed on disk and checked locally by hash and mtime (shipped by `d2-canary.py`; detects edits or deletion, not silent reads).
+  - **Canary token:** a synthetic URL, DNS name, or fake credential (for example self-hosted Thinkst canarytokens) that alerts when someone actually uses it.
+  - **Honeypot:** a fake exposed network service built to attract attackers (not shipped by Open Defense).
 - 🛡️ **Revoke list (D3).** An ordered list of every credential, where it lives, and the exact revocation URL (never the secret itself): email first, then password manager, code hosting, cloud, AI providers, messaging, and SSH keys.
 
 **If something happens:**
@@ -135,7 +137,19 @@ All three require real OS isolation (never just `HOME=`), a blocking pre-test wi
 
 ## Which model, where
 
-Pass 1 needs no model at all: deterministic scripts score the findings, and your coding agent only reads cleaned summaries. A local open-weight model is optional for reading raw logs (`gpt-oss-20b` fits on a 16 GB laptop; `Qwen3.6-35B` needs 32 GB). For code review (levels 2 and 3), large open models found real bugs at roughly the same rate as a frontier closed model in our December sample, for a few dollars or less per 50 files (`docs/measurements-2026-12.md`). Hosting options, provider vetting, and GPU costs: `docs/providers-and-gpu-hosting.md`.
+Pass 1 needs no model at all: deterministic scripts score the findings, and your coding agent only reads cleaned summaries. For optional local tasks, pick the model by use case (`docs/model-benchmark.md`, `docs/measurements-2026-12.md`): `Devstral-Small-2-24B` (13 GB) is the most reliable local option for concise log/CLI summaries, but missed most bugs in code review (15%); for local code review (levels 2 and 3), use `gpt-oss-20b` (12 GB, 46%) or `Qwen3.6-35B-A3B` (22 GB, 44%). Large hosted open models found real bugs at roughly the same rate as a frontier closed model in our December sample, for a few dollars or less per 50 files. Hosting options, provider vetting, and GPU costs: `docs/providers-and-gpu-hosting.md`.
+
+---
+
+## Limits: what this does not do
+
+A clean audit means "not found by these checks", never "safe". Specifically, Open Defense does **not** cover:
+
+- **Out of scope by design (`coverage.yaml`):** firmware, bootloader, kernel, and hypervisor integrity; physical access; phones and tablets; internal SaaS settings (GitHub org, Google Workspace, cloud IAM, Slack); social engineering; and Windows hosts (Linux and macOS only).
+- **Non-root blind spots in Pass 1:** system-wide persistence (`/etc/cron.*`, kernel modules), live `nftables` rulesets, effective `sshd -T` config, and other users' sockets stay `PARTIAL` or `NOT_CHECKED` without root.
+- **Static scanner limits:** Gitleaks misses unknown secret formats and does not check token liveness in Pass 1; Semgrep uses a 10-rule starter set, not a full code review; OSV advisory reachability starts as `UNKNOWN` until verified in code.
+- **Watch and decoy limits:** `open-defense watch` runs under your user account, so an attacker already holding your rights can disable it (add an external heartbeat if you need tamper detection); local decoy files detect modification or deletion only, not silent reads.
+- **Active test limits (`T1`-`T3`):** `T2` tests 4 synthetic trap patterns only, the proxy allowlist is host-level (allowed model API hosts receive anything sent over TLS), there is no container backend yet, and the macOS Seatbelt path has not been validated on a real Mac.
 
 ---
 
