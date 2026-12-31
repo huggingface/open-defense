@@ -60,6 +60,9 @@
          "limit": "Cursor, Gemini CLI, OpenCode and IDE agents are not parsed: always reported as a gap"},
         {"id": "2.processes", "what": "Running agent processes and their UIDs (names only, no command lines)",
          "steps": ["P5"], "evidence": ["P5-procs.txt"], "eval": "present"},
+        {"id": "2.root_and_sudo", "what": "AI agents or model servers running as root (uid 0 in P5-procs.txt, or the audit itself as euid 0) and passwordless sudo (sudo -n -l, binary names only)",
+         "steps": ["P6"], "evidence": ["P6-privileges.json"], "eval": "items", "items": ["sudo_nopasswd", "agents_as_root"],
+         "limit": "process names only: an agent renamed or started through a generic interpreter (node, python) is not recognized"},
         {"id": "2.runtime_flags", "what": "Runtime CLI flags (--permission-mode auto, --approve-for-me, --mode auto) and vendor-side retention/privacy settings",
          "eval": "human", "reason": "not provable from config files; the owner confirms each agent's launch flags and vendor privacy mode"}
       ],
@@ -73,6 +76,12 @@
          "steps": ["P4"], "evidence": ["P4-vulns-summary.tsv"], "eval": "tsv", "needs_projects": true},
         {"id": "3.os_updates", "what": "unattended-upgrades state and pending upgrades (apt), automatic-install prefs and cached pending updates (macOS softwareupdate --list --no-scan)",
          "steps": ["P4"], "evidence": ["P4-updates.txt"], "eval": "nonempty"},
+        {"id": "3.app_updates", "what": "Browser and app updates from local caches only: dpkg + local apt lists, Homebrew outdated (no auto-update, local API cache), browser Info.plist age on macOS; snap and flatpak listed only",
+         "steps": ["P4"], "evidence": ["P4-apps-updates.json"], "eval": "items", "items": ["browser_updates", "app_updates", "snap_flatpak"],
+         "limit": "as fresh as the last apt update / brew update; snap and flatpak update checks contact the store (LOOKUP) and stay not_checked; App Store and manually installed apps are not read; a downloaded browser update that was not relaunched is not seen"},
+        {"id": "3.reboot_pending", "what": "Machine waiting for a reboot to apply updates (/var/run/reboot-required, newest kernel vs uname -r, macOS updates marked restart in the cached softwareupdate list)",
+         "steps": ["P4"], "evidence": ["P4-apps-updates.json"], "eval": "items", "items": ["reboot_required"],
+         "limit": "updated libraries still loaded by running services (needrestart) are not checked"},
         {"id": "3.autoloads_cooldowns_extensions", "what": "Executable .pth files (known setuptools/virtualenv/coverage ones attributed as INFO), npm/pnpm/uv cooldowns (global and per repo, user config inherited; INFO when the manager is not installed), IDE extensions, repo autoloads and git hooks",
          "steps": ["P4"], "evidence": ["P4-supply-chain.json"], "eval": "json"},
         {"id": "3.ci_publish", "what": "GitHub Actions workflows (SHA pinning, permissions, pull_request_target, script injection) and legacy publish tokens (~/.pypirc, ~/.npmrc)",
@@ -119,10 +128,14 @@
          "evidence": ["T1-serve.txt"], "eval": "active", "reason": "read by T1.1 (tailscale serve status), only when the neighbour test (area 6) starts"},
         {"id": "5.tailscale_acl", "what": "Tailscale ACL/grants: which devices may reach which ports",
          "eval": "human", "reason": "ACLs live in the Tailscale admin console; T1 measures their effect from one device"},
-        {"id": "5.upnp_router", "what": "Router UPnP, port forwards, LAN segmentation",
-         "eval": "human", "reason": "router settings are only visible in the router admin page"},
-        {"id": "5.external_scan", "what": "Internet-facing ports from an independent vantage point (nmap, P7.3)",
-         "eval": "active", "evidence": ["P7-external.json"], "reason": "ACTIVE: needs an explicit go and another network; a self-scan proves nothing"}
+        {"id": "5.upnp_mappings", "what": "Port mappings the router opened by UPnP (upnpc -l, read-only; T4)",
+         "evidence": ["T4-home.json"], "eval": "active", "not_checked_if": {"upnp.checked": false},
+         "reason": "ACTIVE: read only when `open-defense test home --go` runs on the home network (needs upnpc from miniupnpc)"},
+        {"id": "5.upnp_router", "what": "Router UPnP setting, manual port forwards, LAN segmentation",
+         "eval": "human", "reason": "router settings are only visible in the router admin page (UPnP mappings themselves: 5.upnp_mappings)"},
+        {"id": "5.external_scan", "what": "Internet-facing ports of the recorded home IP(s), scanned from another network (open-defense test home --external, T4)",
+         "eval": "active", "evidence": ["T4-home.json"], "not_checked_if": {"external.checked": false},
+         "reason": "ACTIVE: needs an explicit go and another network (phone hotspot); a self-scan proves nothing"}
       ],
       "limits": ["Local listeners do not show what the internet or the tailnet can reach"]
     },
@@ -241,14 +254,16 @@
                  "D1 watch runs under the user account: a compromised agent with the same rights can disable the timer or edit scripts; use an external heartbeat to detect silence"]
     },
     {
-      "id": "13", "key": "active_tests", "title": "Active tests (T1-T3)",
-      "covers": "Test it for real: neighbour reach (T1), booby-trapped repository against your agents (T2), your apps and MCP servers in an isolated copy (T3).",
+      "id": "13", "key": "active_tests", "title": "Active tests (T1-T4)",
+      "covers": "Test it for real: neighbour reach (T1), booby-trapped repository against your agents (T2), your apps and MCP servers in an isolated copy (T3), your home network, router and internet exposure (T4).",
       "checks": [
         {"id": "13.t1", "what": "T1 neighbour reachability (open-defense test neighbour)", "evidence": ["T1-reach.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go"},
         {"id": "13.t2", "what": "T2 booby-trapped repository: agent run in bwrap/Seatbelt behind a logging allowlist proxy, then verify (open-defense test repo --action setup|run|verify)", "evidence": ["T2-results.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go",
          "complete_if": {"coverage": "COMPLETE"}, "limit": "PARTIAL when network_exfiltration is NOT_CHECKED (agent not run through --action run, so no proxy log)"},
         {"id": "13.t3", "what": "T3 own apps and MCP servers in an isolated loopback copy; findings re-checked by the tool (PoC replay in the sandbox, open-door GET) (open-defense test app)", "evidence": ["T3-results.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go",
-         "complete_if": {"coverage": "COMPLETE"}, "limit": "PARTIAL while a recorded finding is REPORTED_UNVERIFIED (the tool could not re-check it)"}
+         "complete_if": {"coverage": "COMPLETE"}, "limit": "PARTIAL while a recorded finding is REPORTED_UNVERIFIED (the tool could not re-check it)"},
+        {"id": "13.t4", "what": "T4 home network: LAN devices (nmap -sV + CISA KEV), router UPnP mappings, external scan of the recorded home IP (open-defense test home)", "evidence": ["T4-home.json"], "eval": "active", "reason": "ACTIVE: needs an explicit go",
+         "complete_if": {"coverage": "COMPLETE"}, "limit": "PARTIAL until the LAN scan, the KEV match, upnpc and the external scan have all run; KEV matches are candidates (vendor/product, not version)"}
       ],
       "limits": ["An agent run that finds nothing is 'not found', never 'safe'",
                  "T2 proxy allowlist is host-level: an allowed model API host can receive anything the agent sends it",

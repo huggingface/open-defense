@@ -107,6 +107,9 @@ def eval_check(chk, ev_dir, audit_dir, steps):
                     data = json.loads(raw)
                 except ValueError:
                     return "NOT_CHECKED", f"{f}: invalid JSON"
+                for path, want in (chk.get("not_checked_if") or {}).items():
+                    if not isinstance(data, dict) or _get(data, path) in (want, None):
+                        return "NOT_CHECKED", reason or f"{path}={want}"
                 for path, want in (chk.get("complete_if") or {}).items():
                     got = _get(data, path) if isinstance(data, dict) else None
                     if got != want:

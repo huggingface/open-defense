@@ -60,6 +60,7 @@ FIXED_STEPS = {
         'if [ -d "$OSV_DB" ]; then i=0; while read -r proj; do [ -d "$proj" ] || continue; i=$((i+1)); "$OSV_SCANNER" scan source --offline --format json --recursive "$proj" > "./audit/raw/P4-osv-${i}.raw.json" 2> "./audit/raw/P4-osv-${i}.err"; rc=$?; [ "$rc" -eq 127 ] && echo "{\\"status\\":\\"not_checked\\",\\"reason\\":\\"missing_ecosystem_db:$proj\\"}" > "./audit/raw/P4-osv-${i}.raw.json"; [ "$rc" -eq 128 ] && echo "{\\"status\\":\\"not_checked\\",\\"reason\\":\\"no_lockfile:$proj\\"}" > "./audit/raw/P4-osv-${i}.raw.json"; done < ./audit/projects.txt; fi; '
         'python3 -B ./tools/p4-supply-chain.py --projects-file ./audit/projects.txt --out ./audit/evidence/P4-supply-chain.json >/dev/null && '
         'python3 -B ./tools/p4-agent-configs.py --projects-file ./audit/projects.txt --out ./audit/evidence/P4-agent-configs.json >/dev/null && '
+        'python3 -B ./tools/p4-apps-updates.py --updates-file ./audit/evidence/P4-updates.txt --out ./audit/evidence/P4-apps-updates.json >/dev/null && '
         'python3 ./tools/p4-parse.py > ./audit/evidence/P4-vulns-summary.tsv && echo "P4_DONE rows=$(wc -l < ./audit/evidence/P4-vulns-summary.tsv)"'
     ),
     "P5": (
@@ -79,6 +80,7 @@ FIXED_STEPS = {
         'python3 -B ./tools/p5-mcp-egress.py --projects-file ./audit/projects.txt --firewall-file ./audit/evidence/P6-firewall.txt --out ./audit/raw/P5-mcp-egress.json && ' + GL + ' dir ./audit/raw/P5-mcp-egress.json --redact --report-format json --report-path ./audit/raw/P5-mcp-prescreen.json >/dev/null 2>&1 && cp ./audit/raw/P5-mcp-egress.json ./audit/evidence/P5-mcp-egress.json && '
         'python3 -B ./tools/p6-docker-logs.py --live-docker --out ./audit/evidence/P6-docker-logs.json >/dev/null && '
         'python3 -B ./tools/p6-device-loss.py --out ./audit/evidence/P6-device-loss.json >/dev/null && '
+        'python3 -B ./tools/p6-privileges.py --procs ./audit/evidence/P5-procs.txt --out ./audit/evidence/P6-privileges.json >/dev/null && '
         'echo "P6_DONE"'
     ),
     "P7": (

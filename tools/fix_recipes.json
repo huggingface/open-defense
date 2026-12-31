@@ -545,6 +545,205 @@
         "describe": "re-run p4-agent-configs.py",
         "predicate": {"op": "json_no_finding", "file": "P4-agent-configs.json", "rules": ["repo_hook", "folder_open_task", "repo_bypass", "hidden_unicode", "zero_width", "pipe_to_shell", "exfil_endpoint", "push_elsewhere", "reads_credentials", "touches_controls"], "severities": ["CRITICAL", "HIGH", "MEDIUM"]}
       }
+    },
+    {
+      "id": "sudo-nopasswd",
+      "title": "Ask for a password before sudo",
+      "match": {"rules": ["sudo_nopasswd"]},
+      "why": "With NOPASSWD, anything running as you (an agent steered by a web page, a malicious package, a postinstall script) can become root without asking. A password prompt is the one step a prompt injection cannot click through.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner (root)",
+      "preconditions": [
+        {"check": "human", "text": "Keep a root shell open (`sudo -i` in a second terminal) until you have tested that sudo still works with your password, or have console access."},
+        {"check": "human", "text": "Know which automation (if any) needs passwordless sudo, and for which single command."}
+      ],
+      "apply": {
+        "human_steps": [
+          "Find the rule: `sudo grep -rn NOPASSWD /etc/sudoers /etc/sudoers.d/` (macOS: `/etc/sudoers` and `/private/etc/sudoers.d/`).",
+          "Edit it with `sudo visudo -f <that file>`: remove `NOPASSWD:` (the rule then asks for your password), or narrow it to the one fixed command an automation needs (full path, no wildcard, never a shell, editor or interpreter).",
+          "Check with `sudo -k; sudo -n true` in a new terminal: it must say a password is required.",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["/etc/sudoers or /etc/sudoers.d/* (root)"],
+      "rollback": {"auto": false, "steps": ["From the root shell you kept open: `visudo -f <file>` and restore the previous line."]},
+      "verify": {
+        "mode": "tool", "tool": "p6-privileges.py", "args": ["--procs", "{evidence}/P5-procs.txt", "--out", "{out}"], "out": "P6-privileges.json",
+        "describe": "re-run p6-privileges.py (sudo -n -l, no password typed)",
+        "predicate": {"op": "items_status", "file": "P6-privileges.json", "checks": ["sudo_nopasswd"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "agent-not-root",
+      "title": "Run coding agents and model servers as a normal user",
+      "match": {"rules": ["agent_as_root"]},
+      "why": "An agent running as root turns any prompt injection into full control of the machine: no file, credential or system setting is out of its reach.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {
+        "human_steps": [
+          "Stop the listed processes (the agent, the MCP server or model server), then start them again from your own user or a dedicated `agent` user (recipe agent-isolation).",
+          "If a systemd unit or launchd plist starts them, set `User=` (systemd) or `UserName` (launchd) to that user.",
+          "Run the audit itself as your normal user, not with sudo.",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["agent launch scripts, systemd units or launchd plists (owner's choice)"],
+      "rollback": {"auto": false, "steps": ["Restore the previous unit or launch script."]},
+      "verify": {
+        "mode": "tool", "tool": "p6-privileges.py", "args": ["--procs", "{evidence}/P5-procs.txt", "--out", "{out}"], "out": "P6-privileges.json",
+        "describe": "re-run p6-privileges.py on the last P5-procs.txt (re-run the audit to refresh the process list)",
+        "predicate": {"op": "items_status", "file": "P6-privileges.json", "checks": ["agents_as_root"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "reboot-required",
+      "title": "Reboot to finish installing updates",
+      "match": {"rules": ["reboot_required"]},
+      "why": "A kernel, libc or OS update is installed but the old, vulnerable code keeps running until the machine restarts.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [
+        {"check": "human", "text": "On a remote server, have a console or recovery path in case it does not come back, and warn its users."}
+      ],
+      "apply": {
+        "human_steps": [
+          "Save your work and stop long-running jobs.",
+          "Linux: `sudo reboot`. macOS: System Settings > General > Software Update > Restart (or Apple menu > Restart).",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["running processes (restart)"],
+      "rollback": {"auto": false, "steps": ["Nothing to roll back; if a new kernel misbehaves, pick the previous one in the boot menu."]},
+      "verify": {
+        "mode": "tool", "tool": "p4-apps-updates.py", "args": ["--updates-file", "{evidence}/P4-updates.txt", "--out", "{out}"], "out": "P4-apps-updates.json",
+        "describe": "re-run p4-apps-updates.py (local reads only; on macOS re-run the audit first to refresh P4-updates.txt)",
+        "predicate": {"op": "items_status", "file": "P4-apps-updates.json", "checks": ["reboot_required"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "browser-update",
+      "title": "Update and relaunch your browser",
+      "match": {"rules": ["browser_outdated", "browser_stale"]},
+      "why": "The browser parses untrusted pages all day; browser exploits are patched within days and used soon after. An update only applies after a relaunch.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {
+        "human_steps": [
+          "Chrome, Brave, Edge: open chrome://settings/help (brave://settings/help, edge://settings/help) and click Relaunch. Firefox: Settings > General > Firefox Updates.",
+          "Homebrew casks: `brew upgrade --cask <name>`. apt: `sudo apt update && sudo apt install --only-upgrade <package>`.",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["the browser application"],
+      "rollback": {"auto": false, "steps": ["Not needed: keep the update."]},
+      "verify": {
+        "mode": "tool", "tool": "p4-apps-updates.py", "args": ["--updates-file", "{evidence}/P4-updates.txt", "--out", "{out}"], "out": "P4-apps-updates.json",
+        "describe": "re-run p4-apps-updates.py (local caches only)",
+        "predicate": {"op": "items_status", "file": "P4-apps-updates.json", "checks": ["browser_updates"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "app-updates",
+      "title": "Update outdated network-facing apps",
+      "match": {"rules": ["app_outdated"]},
+      "why": "SSH, curl, OpenSSL, git, Node, Tailscale and desktop apps read untrusted network data; their security fixes only protect you once installed.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {
+        "human_steps": [
+          "Homebrew: `brew upgrade <name>` (formulae) or `brew upgrade --cask <name>`. apt: `sudo apt update && sudo apt upgrade`.",
+          "Relaunch the updated apps; restart services such as sshd or tailscaled.",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["installed packages"],
+      "rollback": {"auto": false, "steps": ["Homebrew keeps old versions until `brew cleanup`; apt: install the previous version explicitly if one breaks."]},
+      "verify": {
+        "mode": "tool", "tool": "p4-apps-updates.py", "args": ["--updates-file", "{evidence}/P4-updates.txt", "--out", "{out}"], "out": "P4-apps-updates.json",
+        "describe": "re-run p4-apps-updates.py (local caches only)",
+        "predicate": {"op": "items_status", "file": "P4-apps-updates.json", "checks": ["app_updates"], "ok": ["ok"]}
+      }
+    },
+    {
+      "id": "upnp-disable",
+      "title": "Turn off UPnP on the router and remove the port mapping",
+      "match": {"rules": ["T4-UPNP-EXPOSED", "T4-UPNP-EXPOSED-SENSITIVE"]},
+      "why": "UPnP lets any device or program on your LAN open a port on your router to the whole internet, without asking you. The mapping stays open even when nothing listens behind it.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner (router admin)",
+      "preconditions": [
+        {"check": "human", "text": "Know which device needs the mapping (game console, Plex): it may need a manual port forward instead, or remote access through Tailscale."}
+      ],
+      "apply": {
+        "human_steps": [
+          "Open the router admin page (usually http://192.168.1.1 or the address on the router's label), find UPnP (often under NAT, Advanced or Network) and turn it off.",
+          "Remove the listed mapping if it is still there. If a service must stay reachable, add one manual port forward for it, or reach it through Tailscale instead.",
+          "Re-run `open-defense test home --go` on the home network, then `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["router settings (admin page)"],
+      "rollback": {"auto": false, "steps": ["Turn UPnP back on in the router admin page."]},
+      "verify": {
+        "mode": "t4", "describe": "read a fresh T4-home.json whose UPnP section ran after the import",
+        "predicate": {"op": "t4_rule_absent", "rules": ["T4-UPNP-EXPOSED", "T4-UPNP-EXPOSED-SENSITIVE"]}
+      }
+    },
+    {
+      "id": "external-port-close",
+      "title": "Close the port the internet reaches on {port}",
+      "match": {"rules": ["T4-EXT-PORT-OPEN"]},
+      "why": "From another network, port {port} of your home IP answers. Anything listening there is attacked by internet-wide scanners within hours.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner (router admin)",
+      "preconditions": [],
+      "apply": {
+        "human_steps": [
+          "In the router admin page, remove the port forward (and UPnP mapping) for port {port}; turn off the router's own remote administration if it is on.",
+          "If you need the service from outside, reach it through Tailscale or a VPN instead of an open port.",
+          "From another network again (phone hotspot): `open-defense test home --external --go`, then `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["router settings (admin page)"],
+      "rollback": {"auto": false, "steps": ["Re-create the port forward."]},
+      "verify": {
+        "mode": "t4", "describe": "read a fresh T4-home.json whose external section ran after the import",
+        "predicate": {"op": "t4_rule_absent", "rules": ["T4-EXT-PORT-OPEN"]}
+      }
+    },
+    {
+      "id": "device-firmware-update",
+      "title": "Update the firmware of the device, or change its default password",
+      "match": {"rules": ["T4-LAN-KEV-CANDIDATE", "T4-LAN-NVD-CVE", "T4-DEFAULT-CRED-CONFIRMED"]},
+      "why": "Routers, NAS boxes and cameras are attacked through known, exploited flaws and factory passwords; they rarely update themselves.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {
+        "human_steps": [
+          "Default login: log in to the device and set a unique password (store it in your password manager), and disable the default account if possible.",
+          "KEV/NVD candidate: compare the device's firmware version with each listed advisory on the vendor's site; install the latest firmware and turn on automatic updates. A device without updates any more belongs off the network or on a guest network.",
+          "Re-run `open-defense test home --go` (with the same options), then `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["the device's firmware and settings"],
+      "rollback": {"auto": false, "steps": ["Firmware downgrades are vendor-specific; keep the update."]},
+      "verify": {
+        "mode": "t4", "describe": "read a fresh T4-home.json whose section that found it ran after the import",
+        "predicate": {"op": "t4_rule_absent", "rules": ["T4-LAN-KEV-CANDIDATE", "T4-LAN-NVD-CVE", "T4-DEFAULT-CRED-CONFIRMED"]}
+      }
     }
+
   ]
 }

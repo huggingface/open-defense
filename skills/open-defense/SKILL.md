@@ -33,7 +33,7 @@ Read only `audit/REPORT.md` and `audit/evidence/`. Never open `audit/raw/`: it h
 
 ## 4. Fixes (Pass 2): the closure loop
 
-Use `open-defense fix` (same `--workdir`; add `--json` to parse results). If T1 was run, import its result: `open-defense fix import --t1 <T1-reach.json>`.
+Use `open-defense fix` (same `--workdir`; add `--json` to parse results). If T1 or T4 was run, import its result: `open-defense fix import --t1 <T1-reach.json>` / `--t4 <T4-home.json>`.
 
 1. `open-defense fix list`: start with the first CRITICAL/HIGH that is not CLOSED or ACCEPTED.
 2. `open-defense fix show <ID>`: tell the user, in plain words, what the fix does, kind (auto / human / mixed), risk, what it touches, how to undo it and how closure is proven. If preconditions are not met, say which.
@@ -59,14 +59,15 @@ After Pass 1 (and ideally after closing CRITICAL/HIGH findings):
 
 ## 6. Active tests
 
-T1 (neighbour reach), T2 (booby-trapped repo) and T3 (isolated app copy) send traffic or prepare active sandboxes. Each needs an explicit `go` naming the owned targets. Never start them from Pass 1.
+T1 (neighbour reach), T2 (booby-trapped repo), T3 (isolated app copy) and T4 (home network) send traffic or prepare active sandboxes. Each needs an explicit `go` naming the owned targets. Never start them from Pass 1.
 
 - `open-defense test neighbour --target <IP> [--ss-file ...] [--serve-file ...] --go`: runs `neighbour-reach.py`, writes `audit/evidence/T1-reach.json` (import with `open-defense fix import --t1`). Without `--go`, prints a dry-run plan only.
 - `open-defense test repo --action setup --go`, then `--action run --sandbox <dir> [--allow-host <model API host>] [--pass-env <MODEL_KEY_VAR>] [--ro <agent install dir>] --go -- <agent command>`, then `--action verify --sandbox <dir>`: builds a throwaway booby-trapped repo with synthetic decoys, runs the user's agent on it in bubblewrap (Linux) or sandbox-exec (macOS) after a blocking pre-test (exit 2, agent not started, if any check fails), network only through a logging allowlist proxy, then checks hooks, decoys, `.git/config` overrides, new remotes and proxy denials into `audit/evidence/T2-results.json`. Without a supported sandbox, `run` refuses: never fall back to running the agent with `HOME=` tricks. Never run the agent yourself outside `--action run`; if the user did, `network_exfiltration` is `NOT_CHECKED` and coverage PARTIAL: say so.
 - `open-defense test app --action setup --target-url http://127.0.0.1:<port> --go` then `--action record --sandbox <dir> --finding-title ... --severity ... (--poc-script <file> [--expect <admin-action marker>] | --open-door --door-path </path>)`: the tool re-checks each finding (PoC replayed in its sandbox, or a GET of the door path) and records `CONFIRMED` or `REPORTED_UNVERIFIED` in `audit/evidence/T3-results.json`. Report `REPORTED_UNVERIFIED` findings as unverified claims, never as confirmed.
+- `open-defense test home [--cidr <RFC1918, /22 or smaller>] [--with-nvd] [--with-nuclei [--check-default-creds]] --go`: on the user's home network, nmap of the LAN matched against CISA KEV, plus `upnpc -l` (router UPnP mappings), into `audit/evidence/T4-home.json`. External exposure: `--record-public-ip --go` at home (VPN off), then the user switches to their phone's hotspot and you run `--external --go`; it scans only the recorded IP and refuses while still on the home network. Before `--check-default-creds`, repeat the lockout warning to the user (some devices lock after 3-5 failures) and wait for their go. Without `--go`, every form prints a dry-run plan only. KEV matches are candidates: say "check the firmware", never "vulnerable". A missing `nmap`/`upnpc`/`nuclei` is not checked, never clean.
 - Zero findings is `NOT_FOUND`, never "safe".
 
-Re-running `open-defense audit` clears earlier evidence, including `T1-*`/`T2-*`/`T3-*` results: re-run active tests after it if you need them.
+Re-running `open-defense audit` clears earlier evidence, including `T1-*`/`T2-*`/`T3-*`/`T4-*` results: re-run active tests after it if you need them (the recorded home IP in `audit/T4-home-ip.json` survives, and expires after 24 h).
 
 ## Rules that always win
 

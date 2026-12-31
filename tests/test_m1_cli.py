@@ -334,7 +334,7 @@ class ReportCoverageTest(unittest.TestCase):
             rep = self.run_builder(fx.audit)
             self.assertLess(rep.index("## Coverage (what was actually checked)"), rep.index("## Top 5"))
             self.assertRegex(rep, r"\*\*Coverage verdict:\*\* \d+ of 13 areas checked")
-            self.assertIn("| 13 | Active tests (T1-T3) | **NOT_CHECKED** |", rep)
+            self.assertIn("| 13 | Active tests (T1-T4) | **NOT_CHECKED** |", rep)
             self.assertIn("**Out of scope:**", rep)
         finally:
             fx.close()
