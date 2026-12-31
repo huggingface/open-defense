@@ -29,6 +29,10 @@ gl() {
 if [ ! -x "${GITLEAKS:-}" ] && ! command -v "${GITLEAKS:-gitleaks}" >/dev/null 2>&1; then
   echo "gitleaks_missing" >> "$GAPS"
 fi
+# The collection pipelines below need these; a missing one would silently empty a scan list.
+for t in find grep sed awk sort stat dirname; do
+  command -v "$t" >/dev/null 2>&1 || echo "tool_missing name=$t" >> "$GAPS"
+done
 
 # 2.1 Permissions on known private secret files
 (find "$HOME/.ssh" "$HOME/.aws" "$HOME/.config/gh" -maxdepth 2 -type f ! -name "*.pub" ! -name "known_hosts*" ! -name "config" 2>/dev/null
@@ -45,6 +49,9 @@ done >> "$EV/P2-perms.txt"
 (for d in ${SCOPE_DIRS:-}; do [ -e "$d" ] && echo "$d"; done
  grep "^CRED_FILE " "$EV/P2-perms.txt" | sed "s/.*path=//" | while read -r f; do dirname "$f"; done) \
  | grep -Ev "(google-chrome|chromium|BraveSoftware|Mozilla|/\.git/)" | awk -v c="$HOME/.cache/" 'index($0, c) != 1' | sort -u > "$RAW/P2-scan-dirs.txt"
+if [ ! -s "$RAW/P2-scan-dirs.txt" ]; then
+  for d in ${SCOPE_DIRS:-}; do [ -e "$d" ] && { echo "scan_dir_list_empty (pipeline failed?)" >> "$GAPS"; break; }; done
+fi
 i=0; while read -r d; do [ -e "$d" ] || continue; i=$((i+1)); gl dir "$d" "P2-dir-${i}.raw.json" --max-target-megabytes 20; done < "$RAW/P2-scan-dirs.txt"
 
 # 2.3b Git history of each project

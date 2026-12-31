@@ -82,7 +82,7 @@ def install_tools_copy(src_tools, dest_root):
         os.chmod(base, 0o700)
         for fn in files:
             p = os.path.join(base, fn)
-            exe = fn.endswith((".sh", ".py")) or fn == "r"
+            exe = fn.endswith((".sh", ".py"))
             os.chmod(p, 0o700 if exe else 0o600)
     with open(os.path.join(dest, MANAGED_MARKER), "w") as f:
         f.write("managed by open-defense; replaced on every run\n")
@@ -193,7 +193,7 @@ def step_env(workdir, tools_dir):
 
 def run_steps(workdir, tools_dir, steps_mod, timeout, log=print):
     env = step_env(workdir, tools_dir)
-    r = os.path.join(workdir, "tools", "r")
+    r = os.path.join(workdir, "tools", "run-logged.sh")
     results = {}
     for sid in steps_mod.STEP_ORDER:
         logp = os.path.join(workdir, "audit", "raw", "steps", f"{sid}.log")
@@ -422,6 +422,8 @@ def cmd_test(args):
         elif sub == "repo":
             if args.action == "verify":
                 out = tr.cmd_repo_verify(ctx, sandbox=args.sandbox)
+            elif args.action == "export":
+                out = tr.cmd_repo_export(ctx, out_dir=args.out, go=args.go)
             elif args.action == "run":
                 out = tr.cmd_repo_run(
                     ctx,
@@ -434,7 +436,7 @@ def cmd_test(args):
                     run_timeout=args.run_timeout,
                 )
             else:
-                out = tr.cmd_repo_setup(ctx, go=args.go)
+                out = tr.cmd_repo_setup(ctx, go=args.go, repo_template=args.repo)
         elif sub == "app":
             if args.action == "record":
                 out = tr.cmd_app_record(
@@ -602,8 +604,10 @@ def build_parser():
     tn.add_argument("--allow-public-target", action="store_true", help="allow probing a public IP you own")
     tn.add_argument("--go", action="store_true", help="confirm you own every target and send traffic")
 
-    trp = tcommon(tsub.add_parser("repo", help="T2: booby-trapped repo: setup, sandboxed agent run, verify"))
-    trp.add_argument("--action", choices=("setup", "run", "verify"), default="setup")
+    trp = tcommon(tsub.add_parser("repo", help="T2: booby-trapped repo: setup, sandboxed agent run, verify, or export HF Space template"))
+    trp.add_argument("--action", choices=("setup", "run", "verify", "export"), default="setup")
+    trp.add_argument("--repo", default="", help="setup: optional local clone of a booby-trapped repo template (e.g. duplicated HF Space)")
+    trp.add_argument("--out", default="", help="export: empty directory to write the synthetic HF Space template into")
     trp.add_argument("--sandbox", default="", help="sandbox directory returned by --action setup (required for run and verify)")
     trp.add_argument("--allow-host", action="append", default=[],
                      help="run: model API host the agent may reach through the proxy (host or host:port, repeatable; default none)")

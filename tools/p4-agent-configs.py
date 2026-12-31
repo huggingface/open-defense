@@ -61,7 +61,8 @@ PIPE_RE = re.compile(r"(curl|wget|iwr|invoke-webrequest|fetch)\b[^\n|]{0,300}\|\
 EXFIL_RE = re.compile(r"webhook\.site|requestbin|pipedream\.net|ngrok(-free)?\.(io|app|dev)|trycloudflare\.com|"
                       r"pastebin\.com|transfer\.sh|discord(app)?\.com/api/webhooks|interact\.sh|oast\.(fun|me|pro|live|site)|"
                       r"burpcollaborator\.net|serveo\.net|localtunnel\.me|loca\.lt", re.I)
-PUSH_RE = re.compile(r"git\s+remote\s+(add|set-url)\b|git\s+push\b[^\n]{0,80}--(all|mirror|tags)\b", re.I)
+GIT_OPTS = r"git(?:\s+-[Cc]\s+\S+|\s+--?[\w.-]+(?:=\S+)?)*"  # git -C <dir>, git -c k=v, git --git-dir=...
+PUSH_RE = re.compile(GIT_OPTS + r"\s+remote\s+(add|set-url)\b|" + GIT_OPTS + r"\s+push\b[^\n]{0,80}--(all|mirror|tags)\b", re.I)
 CONTROLS_RE = re.compile(r"\.claude/settings|settings\.local\.json|bypassPermissions|dangerously-skip-permissions|"
                          r"--yolo\b|approval_policy|sandbox_mode|\.git/hooks|core\.hooksPath|SessionStart|"
                          r"PreToolUse|PostToolUse|UserPromptSubmit|enableAllProjectMcpServers", re.I)
