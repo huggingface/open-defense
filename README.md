@@ -37,7 +37,7 @@ What else is in the repository:
 1. Read `human-guide.md` (10 minutes) and do the 60-second test.
 2. Clone the pinned release into a private working folder on the machine you want to audit, and **verify it before running anything** (including `setup.sh`):
    ```bash
-   git clone --branch v1.4.5 https://github.com/huggingface/open-defense && chmod 700 open-defense && cd open-defense
+   git clone --branch v1.4.6 https://github.com/huggingface/open-defense && chmod 700 open-defense && cd open-defense
    sha256sum MANIFEST.sha256      # must equal the SHA-256 written in prompt.md and on the release page
    sha256sum -c MANIFEST.sha256   # every file must say OK (macOS: shasum -a 256 ...)
    ```
@@ -53,7 +53,7 @@ The first pass is read-only. Nothing changes on your machines until you say `go`
 ## Command line (preview, no model needed)
 
 ```bash
-uvx --from git+https://github.com/huggingface/open-defense@v1.4.5 open-defense audit --workdir ~/open-defense-audit
+uvx --from git+https://github.com/huggingface/open-defense@v1.4.6 open-defense audit --workdir ~/open-defense-audit
 open-defense coverage --workdir ~/open-defense-audit
 open-defense fix list --workdir ~/open-defense-audit
 open-defense watch install --workdir ~/open-defense-audit                                    # dry-run; add --go to install
@@ -76,7 +76,7 @@ Use it only on machines and accounts you own, or on training targets built for t
 
 ## Acknowledgements
 
-Thanks to Clémentine Fourrier for the review and feedback that shaped v1.4.5.
+Thanks to Clémentine Fourrier for the review and feedback that shaped v1.4.5, and to Anton Lozhkov for the home-network and local-check proposals behind v1.4.6.
 
 ## Licence
 
