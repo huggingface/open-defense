@@ -292,6 +292,16 @@ def _ver(lst):
     return ",".join(lst) if isinstance(lst, list) else str(lst or "")
 
 
+def _vkey(v):
+    return [(0, int(t)) if t.isdigit() else (1, t) for t in re.findall(r"\d+|[a-z]+", str(v).lower())]
+
+
+def _not_newer(available, installed):
+    """True when a stale cache offers a version no newer than every installed one (e.g. 3.5.10 vs 3.6.3)."""
+    inst = [x for x in str(installed).split(",") if x]
+    return bool(available and inst) and all(_vkey(available) <= _vkey(x) for x in inst)
+
+
 def brew_items(data, info):
     """(browser_outdated list, app_outdated list, other count, stale flag)."""
     stale = info.get("brew_api_age_days") is None or info["brew_api_age_days"] > STALE_CACHE_DAYS
@@ -301,11 +311,15 @@ def brew_items(data, info):
             continue
         row = {"name": str(c.get("name", "?")), "installed": _ver(c.get("installed_versions")),
                "available": str(c.get("current_version", "")), "source": "brew cask"}
+        if _not_newer(row["available"], row["installed"]):
+            continue
         (b if row["name"] in BROWSER_CASKS else a).append(row)
     for f in data.get("formulae") or []:
         if not isinstance(f, dict):
             continue
         name = str(f.get("name", "?"))
+        if _not_newer(str(f.get("current_version", "")), _ver(f.get("installed_versions"))):
+            continue
         if network_package(name):
             a.append({"name": name, "installed": _ver(f.get("installed_versions")), "available": str(f.get("current_version", "")),
                       "source": "brew formula"})

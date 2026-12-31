@@ -481,5 +481,20 @@ class ReportWording(unittest.TestCase):
             shutil.rmtree(td, ignore_errors=True)
 
 
+class BrewVersionOrder(unittest.TestCase):
+    def test_stale_cache_offering_an_older_version_is_not_outdated(self):
+        data = {"formulae": [{"name": "openssl@3", "installed_versions": ["3.6.3"], "current_version": "3.5.10"},
+                             {"name": "git", "installed_versions": ["2.50.1"], "current_version": "2.52.0"}],
+                "casks": [{"name": "codex", "installed_versions": ["0.144.5"], "current_version": "0.177.4"},
+                          {"name": "ghostty", "installed_versions": "1.2.0", "current_version": "1.2.0"}]}
+        b, a, other, _ = apps.brew_items(data, {"brew_api_age_days": 3})
+        names = [r["name"] for r in a]
+        self.assertIn("git", names)
+        self.assertIn("codex", names)
+        self.assertNotIn("openssl@3", names)
+        self.assertNotIn("ghostty", names)
+        self.assertEqual(other, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
