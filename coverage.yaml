@@ -46,7 +46,7 @@
     },
     {
       "id": "2", "key": "agents", "title": "AI agents",
-      "covers": "Agent permission modes, MCP servers, hooks, AGENTS.md/CLAUDE.md/skills/memory content, agent reach (auto mode + credentials + egress), git push reach, running agent processes.",
+      "covers": "Agent permission modes, MCP servers, hooks, AGENTS.md/CLAUDE.md/skills/memory content, agent reach (auto mode + credentials + egress), git push reach, running agent processes, device-fingerprinting and telemetry SDKs in AI apps.",
       "checks": [
         {"id": "2.permission_modes", "what": "Enabled plugins, Codex trust roots and approval policy, Claude remote control, permission counts",
          "steps": ["P5"], "evidence": ["P5-configs.txt"], "eval": "present"},
@@ -63,6 +63,10 @@
         {"id": "2.root_and_sudo", "what": "AI agents or model servers running as root (uid 0 in P5-procs.txt, or the audit itself as euid 0) and passwordless sudo (sudo -n -l, binary names only)",
          "steps": ["P6"], "evidence": ["P6-privileges.json"], "eval": "items", "items": ["sudo_nopasswd", "agents_as_root"],
          "limit": "process names only: an agent renamed or started through a generic interpreter (node, python) is not recognized"},
+        {"id": "2.app_telemetry", "what": "Known device-fingerprinting / anti-fraud SDKs and product telemetry in AI desktop apps, AI IDE extensions and AI CLIs (marker catalog tools/telemetry-markers.json: app.asar and loose files, known file names, app versions named by a source), the URL keys of their Electron HTTP caches (host and path class only, never bodies or headers), leftover user-data folders, telemetry opt-outs",
+         "steps": ["P5"], "evidence": ["P5-app-telemetry.json"], "eval": "json", "require_key": "coverage",
+         "not_checked_if": {"coverage": "NOT_CHECKED"}, "complete_if": {"coverage": "COMPLETE"},
+         "limit": "static inspection of known bundles, cache URL keys only; cannot prove what was sent or detect obfuscated/encrypted or unknown trackers"},
         {"id": "2.runtime_flags", "what": "Runtime CLI flags (--permission-mode auto, --approve-for-me, --mode auto) and vendor-side retention/privacy settings",
          "eval": "human", "reason": "not provable from config files; the owner confirms each agent's launch flags and vendor privacy mode"}
       ],

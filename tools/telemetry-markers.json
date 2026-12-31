@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "updated": "2026-12-31",
+  "notes": "Marker catalog of tools/p5-app-telemetry.py. Only markers with a primary source are active. kind: bundle_string (text inside app files), file_name (a file with this exact name), cache_url (host/path prefix of a URL key in the app's Chromium HTTP cache), app_version_range (exact app versions named by the source). tier: device_fingerprinting (anti-fraud and device-fingerprinting SDKs) or product_telemetry (usage analytics, feature flags, crash reports). family groups markers of one vendor or module; label is the neutral wording used in the report. cache_url patterns are host/path-prefix: the host matches itself and its subdomains, the path matches by prefix. Matching never stores a full URL or a query string.",
+  "families": {
+    "sift": {"label": "Sift (fraud-detection service)", "tier": "device_fingerprinting"},
+    "fingerprintjs": {"label": "FingerprintJS (browser-fingerprinting library)", "tier": "device_fingerprinting"},
+    "umber_finch": {"label": "Umber Finch (device-fingerprinting module described in a public analysis)", "tier": "device_fingerprinting"},
+    "datadome": {"label": "DataDome (bot and fraud protection)", "tier": "device_fingerprinting"},
+    "arkose": {"label": "Arkose Labs (bot and fraud protection)", "tier": "device_fingerprinting"},
+    "statsig": {"label": "Statsig (feature flags and product analytics)", "tier": "product_telemetry"},
+    "segment": {"label": "Segment (product analytics)", "tier": "product_telemetry"},
+    "posthog": {"label": "PostHog (product analytics)", "tier": "product_telemetry"},
+    "amplitude": {"label": "Amplitude (product analytics)", "tier": "product_telemetry"},
+    "mixpanel": {"label": "Mixpanel (product analytics)", "tier": "product_telemetry"},
+    "sentry": {"label": "Sentry (crash and error reporting)", "tier": "product_telemetry"}
+  },
+  "markers": [
+    {
+      "id": "sift-anthropic-cdn-cache",
+      "family": "sift", "vendor": "Sift", "sdk": "Sift JavaScript snippet served from s-cdn.anthropic.com",
+      "kind": "cache_url", "tier": "device_fingerprinting",
+      "patterns": ["s-cdn.anthropic.com/images/", "s-cdn.anthropic.com/s.js", "s-cdn.anthropic.com/js/"],
+      "source": "https://github.com/DavidBellamy/claude-sift-beacon-evidence",
+      "verified_date": "2026-12-31",
+      "notes": "Raw Chromium Simple Cache files from ~/Library/Application Support/Claude/Cache/Cache_Data: beacon https://s-cdn.anthropic.com/images/<n>.gif and script https://s-cdn.anthropic.com/s.js, both with a Sift Science TLS certificate chain; s-cdn.anthropic.com is a CNAME to b-0.hexagon-cdn.com. /js/ is the versioned script path (Sift documents cdn.sift.com/js/s-122.js); one /js/s-122.js entry was seen on an owner's Mac on 2026-12-31. Anthropic lists Sift as a subprocessor for fraud and abuse detection."
+    },
+    {
+      "id": "sift-anthropic-cdn-bundle",
+      "family": "sift", "vendor": "Sift", "sdk": "Sift JavaScript snippet served from s-cdn.anthropic.com",
+      "kind": "bundle_string", "tier": "device_fingerprinting",
+      "patterns": ["s-cdn.anthropic.com"],
+      "source": "https://github.com/DavidBellamy/claude-sift-beacon-evidence",
+      "verified_date": "2026-12-31",
+      "notes": "The host that serves the Sift script and beacon in Claude Desktop. Seen in Claude Desktop 20.12914.0 app.asar (4 files) on 2026-12-31. A bundled host name alone does not show that a request was sent."
+    },
+    {
+      "id": "sift-generic-domains",
+      "family": "sift", "vendor": "Sift", "sdk": "Sift JavaScript snippet",
+      "kind": "bundle_string", "tier": "device_fingerprinting",
+      "patterns": ["cdn.sift.com", "cdn.siftscience.com", "hexagon-analytics.com", "hexagon-cdn.com"],
+      "source": "https://developers.sift.com/docs/curl/javascript-snippet",
+      "verified_date": "2026-12-31",
+      "notes": "cdn.sift.com/s.js is the documented snippet; cdn.siftscience.com is the older script host. hexagon-analytics.com (bundled inside s.js) and hexagon-cdn.com (CNAME target of s-cdn.anthropic.com) come from https://github.com/DavidBellamy/claude-sift-beacon-evidence ."
+    },
+    {
+      "id": "sift-generic-cache",
+      "family": "sift", "vendor": "Sift", "sdk": "Sift JavaScript snippet",
+      "kind": "cache_url", "tier": "device_fingerprinting",
+      "patterns": ["cdn.sift.com/", "cdn.siftscience.com/", "hexagon-analytics.com/", "hexagon-cdn.com/"],
+      "source": "https://developers.sift.com/docs/curl/javascript-snippet",
+      "verified_date": "2026-12-31",
+      "notes": "Same hosts as sift-generic-domains, matched as cache URL keys."
+    },
+    {
+      "id": "fingerprintjs-bundle",
+      "family": "fingerprintjs", "vendor": "FingerprintJS", "sdk": "fingerprintjs2 / @fingerprintjs/fingerprintjs (open source), Fingerprint Pro agent",
+      "kind": "bundle_string", "tier": "device_fingerprinting",
+      "patterns": ["fingerprintjs", "fpjscdn.net", "api.fpjs.io", "fpcdn.io"],
+      "case_insensitive": true,
+      "source": "https://github.com/fingerprintjs/fingerprintjs",
+      "verified_date": "2026-12-31",
+      "notes": "\"fingerprintjs\" (case-insensitive) covers fingerprintjs2, @fingerprintjs/fingerprintjs and minified references such as FingerprintJS; an independent check found 1 occurrence in Claude Desktop's bundle on 2026-12-31 (bundle-only: INFO). fingerprintjs2 is the library bundled inside the Sift s.js script (https://github.com/DavidBellamy/claude-sift-beacon-evidence). @fingerprintjs/fingerprintjs is the current npm package. fpjscdn.net (agent CDN) and api.fpjs.io (API) are documented at https://docs.fingerprint.com/docs/regions ; fpcdn.io is the older v3 agent CDN, no longer on the current docs page."
+    },
+    {
+      "id": "fingerprintjs-cache",
+      "family": "fingerprintjs", "vendor": "FingerprintJS", "sdk": "Fingerprint Pro agent",
+      "kind": "cache_url", "tier": "device_fingerprinting",
+      "patterns": ["fpjscdn.net/", "fpjs.io/", "fpcdn.io/"],
+      "source": "https://docs.fingerprint.com/docs/regions",
+      "verified_date": "2026-12-31",
+      "notes": "Agent CDN and API hosts as cache URL keys. SDK domain known from vendor docs, not observed in an AI app."
+    },
+    {
+      "id": "umber-finch-file",
+      "family": "umber_finch", "vendor": "Anthropic (Claude Desktop)", "sdk": "Umber Finch",
+      "kind": "file_name", "tier": "device_fingerprinting",
+      "patterns": ["umber-finch.bin"],
+      "source": "https://symbolic.software/blog/2026-12-29-umber-finch/",
+      "verified_date": "2026-12-31",
+      "notes": "The analysis describes umber-finch.bin in Claude Desktop 20.3155.1 as four encrypted blocks; a server-sent key unlocked a WebAssembly module reading 185 device fields. A static string search cannot see inside the encrypted blocks. Anthropic said on 2026-12-29 that these tests are off for everyone (https://x.com/addyosmani/status/2137782466043654191). Not found on an owner's Mac running 20.12914.0 on 2026-12-31."
+    },
+    {
+      "id": "umber-finch-bundle",
+      "family": "umber_finch", "vendor": "Anthropic (Claude Desktop)", "sdk": "Umber Finch",
+      "kind": "bundle_string", "tier": "device_fingerprinting",
+      "patterns": ["umberFinchNow", "umber-finch"],
+      "source": "https://symbolic.software/blog/2026-12-29-umber-finch/",
+      "verified_date": "2026-12-31",
+      "notes": "Identifier umberFinchNow and the umber-finch file names quoted by the analysis."
+    },
+    {
+      "id": "umber-finch-version",
+      "family": "umber_finch", "vendor": "Anthropic (Claude Desktop)", "sdk": "Umber Finch",
+      "kind": "app_version_range", "tier": "device_fingerprinting",
+      "patterns": [{"app": "Claude Desktop", "versions": ["20.3155.1"]}],
+      "source": "https://symbolic.software/blog/2026-12-29-umber-finch/",
+      "verified_date": "2026-12-31",
+      "notes": "The only version named by the analysis. Other versions are not known to ship or not to ship the module: no range is assumed."
+    },
+    {
+      "id": "datadome-domains",
+      "family": "datadome", "vendor": "DataDome", "sdk": "DataDome JavaScript tag",
+      "kind": "bundle_string", "tier": "device_fingerprinting",
+      "patterns": ["js.datadome.co", "api-js.datadome.co", "captcha-delivery.com"],
+      "source": "https://docs.datadome.co/docs/javascript-tag",
+      "verified_date": "2026-12-31",
+      "notes": "SDK domain known from vendor docs, not observed in an AI app."
+    },
+    {
+      "id": "datadome-cache",
+      "family": "datadome", "vendor": "DataDome", "sdk": "DataDome JavaScript tag",
+      "kind": "cache_url", "tier": "device_fingerprinting",
+      "patterns": ["js.datadome.co/", "api-js.datadome.co/"],
+      "source": "https://docs.datadome.co/docs/javascript-tag",
+      "verified_date": "2026-12-31",
+      "notes": "SDK domain known from vendor docs, not observed in an AI app."
+    },
+    {
+      "id": "arkose-domains",
+      "family": "arkose", "vendor": "Arkose Labs", "sdk": "Arkose Labs Client API",
+      "kind": "bundle_string", "tier": "device_fingerprinting",
+      "patterns": ["api.arkoselabs.com", "client-api.arkoselabs.com"],
+      "source": "https://developer.arkoselabs.com/docs/standard-setup",
+      "verified_date": "2026-12-31",
+      "notes": "The Client API loads from <company>-api.arkoselabs.com/v2/<public key>/api.js. SDK domain known from vendor docs, not observed in an AI app."
+    },
+    {
+      "id": "arkose-cache",
+      "family": "arkose", "vendor": "Arkose Labs", "sdk": "Arkose Labs Client API",
+      "kind": "cache_url", "tier": "device_fingerprinting",
+      "patterns": ["arkoselabs.com/v2/"],
+      "source": "https://developer.arkoselabs.com/docs/standard-setup",
+      "verified_date": "2026-12-31",
+      "notes": "SDK domain known from vendor docs, not observed in an AI app."
+    },
+    {
+      "id": "statsig", "family": "statsig", "vendor": "Statsig", "sdk": "Statsig SDKs",
+      "kind": "bundle_string", "tier": "product_telemetry",
+      "patterns": ["api.statsig.com", "featuregates.org", "statsigapi.net", "@statsig/js-client"],
+      "source": "https://docs.statsig.com/", "verified_date": "2026-12-31", "notes": "Vendor's own API and SDK names."
+    },
+    {
+      "id": "segment", "family": "segment", "vendor": "Segment (Twilio)", "sdk": "Analytics.js",
+      "kind": "bundle_string", "tier": "product_telemetry",
+      "patterns": ["api.segment.io", "cdn.segment.com", "@segment/analytics-next"],
+      "source": "https://segment.com/docs/connections/sources/catalog/libraries/website/javascript/", "verified_date": "2026-12-31", "notes": "Vendor's own API and CDN hosts."
+    },
+    {
+      "id": "posthog", "family": "posthog", "vendor": "PostHog", "sdk": "posthog-js",
+      "kind": "bundle_string", "tier": "product_telemetry",
+      "patterns": ["i.posthog.com", "app.posthog.com", "posthog-js"],
+      "source": "https://posthog.com/docs/libraries/js", "verified_date": "2026-12-31", "notes": "Vendor's own ingestion hosts (us.i.posthog.com, eu.i.posthog.com)."
+    },
+    {
+      "id": "amplitude", "family": "amplitude", "vendor": "Amplitude", "sdk": "Amplitude Browser SDK",
+      "kind": "bundle_string", "tier": "product_telemetry",
+      "patterns": ["api2.amplitude.com", "api.eu.amplitude.com", "cdn.amplitude.com", "@amplitude/analytics-browser"],
+      "source": "https://amplitude.com/docs/sdks/analytics/browser/browser-sdk-2", "verified_date": "2026-12-31", "notes": "Vendor's own API and CDN hosts."
+    },
+    {
+      "id": "mixpanel", "family": "mixpanel", "vendor": "Mixpanel", "sdk": "mixpanel-browser",
+      "kind": "bundle_string", "tier": "product_telemetry",
+      "patterns": ["api-js.mixpanel.com", "api.mixpanel.com", "cdn.mxpnl.com", "mixpanel-browser"],
+      "source": "https://docs.mixpanel.com/docs/tracking-methods/sdks/javascript", "verified_date": "2026-12-31", "notes": "Vendor's own API and CDN hosts."
+    },
+    {
+      "id": "sentry", "family": "sentry", "vendor": "Sentry", "sdk": "Sentry SDKs",
+      "kind": "bundle_string", "tier": "product_telemetry",
+      "patterns": [".ingest.sentry.io", ".ingest.us.sentry.io", ".ingest.de.sentry.io", "@sentry/electron", "@sentry/browser", "@sentry/node"],
+      "source": "https://docs.sentry.io/concepts/key-terms/dsn-explainer/", "verified_date": "2026-12-31", "notes": "Vendor's own ingestion hosts (DSN) and SDK package names."
+    },
+    {
+      "id": "product-telemetry-cache", "family": "product_telemetry_hosts", "vendor": "several", "sdk": "analytics scripts fetched at run time",
+      "kind": "cache_url", "tier": "product_telemetry",
+      "patterns": ["cdn.segment.com/", "cdn.amplitude.com/", "cdn.mxpnl.com/", "i.posthog.com/static/", "featuregates.org/", "api.statsig.com/"],
+      "source": "https://segment.com/docs/connections/sources/catalog/libraries/website/javascript/", "verified_date": "2026-12-31",
+      "notes": "Script and config hosts of the product-telemetry vendors above (sources: each vendor's docs listed in its own entry)."
+    }
+  ],
+  "unverified_candidates": [
+    {
+      "id": "glistening-summit",
+      "patterns": ["cai_glistening_summit", "SendBrowserReport", "device_check_token"],
+      "claimed_by": "https://x.com/itsohqay/status/2138144755855065482",
+      "date_added": "2026-12-31",
+      "notes": "described in secondary posts (Reddit, blogs, Dec 2026) as part of the claude.ai web client (anti-fraud control for sign-in, posting to /api/organizations/<id>/device_check_token); no reproducible primary source as of 2026-12-31",
+      "reason_not_verified": "no primary source (bundle path + version or published analysis) found as of 2026-12-31"
+    }
+  ],
+  "candidates_without_source": "Other anti-fraud SDKs (ThreatMetrix online-metrix.net, iovation iesnare.com, Forter, HUMAN/PerimeterX) are left out: no public vendor documentation naming their script hosts could be read on 2026-12-31. Add them with a source URL."
+}
