@@ -217,7 +217,8 @@ def _eval_evidence(chk, kind, files, texts, ev_dir):
                 return "NOT_CHECKED", "no matching item in " + files[0]
             if want and {i.get("check") for i in sel} != set(want):
                 return "PARTIAL", "items missing: " + ", ".join(sorted(set(want) - {i.get("check") for i in sel}))
-            nc = [str(i.get("tool") or i.get("check")) for i in sel if i.get("status") not in ("ok", "finding")]
+            nc = [str(i.get("tool") or i.get("check")) + (f" ({str(i['reason'])[:100]})" if i.get("reason") else "")
+                  for i in sel if i.get("status") not in ("ok", "finding")]
             if not nc:
                 return "COMPLETE", ""
             if len(nc) == len(sel):

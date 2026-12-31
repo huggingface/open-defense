@@ -613,7 +613,7 @@
       "apply": {
         "human_steps": [
           "Save your work and stop long-running jobs.",
-          "Linux: `sudo reboot`. macOS: System Settings > General > Software Update > Restart (or Apple menu > Restart).",
+          "Linux: `sudo reboot` (this check is Linux only: on macOS a pending restart is not detected locally).",
           "Then run `open-defense fix done {id}`."
         ]
       },
@@ -636,7 +636,7 @@
       "preconditions": [],
       "apply": {
         "human_steps": [
-          "Chrome, Brave, Edge: open chrome://settings/help (brave://settings/help, edge://settings/help) and click Relaunch. Firefox: Settings > General > Firefox Updates.",
+          "Use the browser's own update page and relaunch: Chrome chrome://settings/help, Brave brave://settings/help, Edge edge://settings/help, Firefox Settings > General > Firefox Updates, Arc and Orion their Check for Updates menu, others their About menu.",
           "Homebrew casks: `brew upgrade --cask <name>`. apt: `sudo apt update && sudo apt install --only-upgrade <package>`.",
           "Then run `open-defense fix done {id}`."
         ]
@@ -723,27 +723,48 @@
     },
     {
       "id": "device-firmware-update",
-      "title": "Update the firmware of the device, or change its default password",
-      "match": {"rules": ["T4-LAN-KEV-CANDIDATE", "T4-LAN-NVD-CVE", "T4-DEFAULT-CRED-CONFIRMED"]},
-      "why": "Routers, NAS boxes and cameras are attacked through known, exploited flaws and factory passwords; they rarely update themselves.",
+      "title": "Update the firmware of the device on {port}",
+      "match": {"rules": ["T4-LAN-KEV-CANDIDATE", "T4-LAN-NVD-CVE"]},
+      "why": "Routers, NAS boxes and cameras are attacked through known, exploited flaws; they rarely update themselves.",
       "kind": "human",
       "risk": "medium",
       "actor": "owner",
       "preconditions": [],
       "apply": {
         "human_steps": [
-          "Default login: log in to the device and set a unique password (store it in your password manager), and disable the default account if possible.",
-          "KEV/NVD candidate: compare the device's firmware version with each listed advisory on the vendor's site; install the latest firmware and turn on automatic updates. A device without updates any more belongs off the network or on a guest network.",
-          "Re-run `open-defense test home --go` (with the same options), then `open-defense fix done {id}`."
+          "Compare the device's firmware version with each listed advisory on the vendor's site; install the latest firmware and turn on automatic updates. A device without updates any more belongs off the network or on a guest network.",
+          "NVD finding (exact version): re-run `open-defense test home --go --with-nvd`, then `open-defense fix done {id}`; it closes when the new version no longer matches.",
+          "KEV candidate: the match is by vendor and product, not version, so it stays in a fresh scan while that device answers, even when patched. Once you have checked every listed CVE against the installed firmware: `open-defense fix accept {id} --reason \"firmware <version> checked against each KEV advisory\" --review-date <in 3 months>`. It closes by itself with `fix done` only if the service is gone."
         ]
       },
-      "touches": ["the device's firmware and settings"],
+      "touches": ["the device's firmware"],
       "rollback": {"auto": false, "steps": ["Firmware downgrades are vendor-specific; keep the update."]},
       "verify": {
-        "mode": "t4", "describe": "read a fresh T4-home.json whose section that found it ran after the import",
-        "predicate": {"op": "t4_rule_absent", "rules": ["T4-LAN-KEV-CANDIDATE", "T4-LAN-NVD-CVE", "T4-DEFAULT-CRED-CONFIRMED"]}
+        "mode": "t4", "describe": "read a fresh T4-home.json whose section that found it ran after the import (same rule, same target and port)",
+        "predicate": {"op": "t4_rule_absent", "rules": ["T4-LAN-KEV-CANDIDATE", "T4-LAN-NVD-CVE"], "same_rule": true}
+      }
+    },
+    {
+      "id": "default-creds-change",
+      "title": "Change the factory password of the device on {port}",
+      "match": {"rules": ["T4-DEFAULT-CRED-CONFIRMED"]},
+      "why": "A factory login works on this device: anyone on your network, or any malware on one of your machines, can log in to it.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [],
+      "apply": {
+        "human_steps": [
+          "Log in to the device and set a unique password (store it in your password manager); disable or rename the default account if the device allows it.",
+          "Re-run `open-defense test home --go --with-nuclei --check-default-creds`, then `open-defense fix done {id}`."
+        ]
+      },
+      "touches": ["the device's admin account"],
+      "rollback": {"auto": false, "steps": ["None needed: keep the new password."]},
+      "verify": {
+        "mode": "t4", "describe": "read a fresh T4-home.json whose default-login section ran after the import",
+        "predicate": {"op": "t4_rule_absent", "rules": ["T4-DEFAULT-CRED-CONFIRMED"]}
       }
     }
-
   ]
 }

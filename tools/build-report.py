@@ -65,7 +65,7 @@ EXPECTED_EVIDENCE = [
     "P4-agent-configs.json",
     "P5-git-reach.json",
     "P10-backup-reach.json",
-    # v1.4.6 checks
+    # local checks: app/browser updates, reboot, sudo and agents as root
     "P4-apps-updates.json",
     "P6-privileges.json",
 ]
@@ -180,15 +180,15 @@ def parse_v12(ev_dir):
 # check -> (id, chapter, table, fix, actor) for P4-apps-updates.json and P6-privileges.json items with status "finding"
 LOCAL_ITEM_ROWS = {
     ("P4-apps-updates.json", "browser_outdated"): ("P4-040", "P4", "cleanup",
-        "Update the browser now and relaunch it (Chrome: chrome://settings/help; Firefox: about:preferences; Homebrew: `brew upgrade --cask <name>`; apt: `sudo apt install --only-upgrade <pkg>`)", "👤"),
+        "Update the browser now and relaunch it (from its About or Check for Updates menu; Homebrew: `brew upgrade --cask <name>`; apt: `sudo apt install --only-upgrade <pkg>`)", "👤"),
     ("P4-apps-updates.json", "browser_stale"): ("P4-041", "P4", "cleanup",
-        "Open the browser's About page (chrome://settings/help, about:preferences) to update and relaunch; confirm it updates by itself", "👤"),
+        "Update the browser from its own About or Check for Updates menu (named per browser in the evidence line), then relaunch it; confirm it updates by itself", "👤"),
     ("P4-apps-updates.json", "app_outdated"): ("P4-042", "P4", "cleanup",
         "Update the listed apps (`brew upgrade <name>` / `brew upgrade --cask <name>`, or `sudo apt upgrade`), then relaunch them", "👤"),
     ("P4-apps-updates.json", "other_outdated"): ("P4-043", "P4", "cleanup",
         "Routine: `brew upgrade` or `sudo apt upgrade` when convenient", "👤"),
     ("P4-apps-updates.json", "reboot_required"): ("P4-050", "P4", "cleanup",
-        "Reboot to finish installing updates (save work first; on a server, pick a quiet time and keep a console)", "👤"),
+        "Reboot to load the installed updates (Linux: kernel or packages flagged by reboot-required; save work first; on a server, pick a quiet time and keep a console)", "👤"),
     ("P6-privileges.json", "sudo_nopasswd"): ("P6-040", "P6", "durable",
         "Remove NOPASSWD from your sudoers rules (`sudo visudo -f <file>`, keep a root shell open while testing); keep it only for one fixed command an automation needs", "👤"),
     ("P6-privileges.json", "agent_as_root"): ("P6-041", "P6", "durable",
@@ -197,7 +197,7 @@ LOCAL_ITEM_ROWS = {
 
 
 def parse_local_items(ev_dir):
-    """Rows for P4-apps-updates.json and P6-privileges.json (v1.4.6). Unreadable JSON is invalid evidence, never clean."""
+    """Rows for P4-apps-updates.json and P6-privileges.json. Unreadable JSON is invalid evidence, never clean."""
     rows, gaps, invalid = [], [], []
     for fname, label in (("P4-apps-updates.json", "P4 app/browser updates and reboot"), ("P6-privileges.json", "P6 sudo and agents as root")):
         raw = read_text(os.path.join(ev_dir, fname))

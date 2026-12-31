@@ -8,16 +8,17 @@ Every source is a local cache or local state; nothing here asks a server for new
       macOS: Homebrew casks (below), and the version + mtime of each app's Info.plist in /Applications
       and ~/Applications: not updated for more than 45 days = MEDIUM (cautious: confirm in the
       browser's About page, e.g. chrome://settings/help).
-  - Apps: Homebrew `brew outdated --json=v2` run with HOMEBREW_NO_AUTO_UPDATE=1 and only when the local
-    API cache exists (otherwise brew would download it); on macOS it also runs inside sandbox-exec with
+  - Apps: Homebrew `brew outdated --json=v2 --greedy-auto-updates` run with HOMEBREW_NO_AUTO_UPDATE=1 and only when
+    the local API cache exists (api/{formula,cask}.jws.json, or api/internal/*.jws.json on Homebrew 7) (otherwise brew would download it); on macOS it also runs inside sandbox-exec with
     all network denied, so a brew that tried to reach the network fails (not_checked) instead.
     Casks and network-facing formulae (openssh, curl, openssl, git, node, tailscale...) = MEDIUM,
     other formulae = one INFO line. Linux: network-facing or -security apt packages = MEDIUM.
   - Snap / Flatpak: inventory only. `snap refresh --list` and `flatpak remote-ls --updates` contact
     the stores (LOOKUP), so their update state stays not_checked in Pass 1.
-  - Reboot pending: /var/run/reboot-required (+ count and first 5 packages of .pkgs; HIGH when older than
-    14 days), newest kernel in /lib/modules vs `uname -r`, macOS updates marked "Action: restart" in the
-    cached `softwareupdate --list --no-scan` output already saved by step 4.1 (no new softwareupdate call).
+  - Reboot pending (Linux): /var/run/reboot-required (+ count and first 5 packages of .pkgs; HIGH when older
+    than 14 days), newest kernel in /lib/modules vs `uname -r`. macOS: not_checked (no reliable local flag for an
+    installed update awaiting a restart; the cached `softwareupdate --list --no-scan` of step 4.1 lists AVAILABLE
+    updates, which the OS-updates check already covers; they are only named here).
 Writes JSON with status ok | finding | not_checked per item. A missing tool, unreadable source or
 timeout is not_checked, never ok.
 
@@ -51,6 +52,15 @@ BROWSER_CASKS = {
     "firefox", "firefox@esr", "firefox@developer-edition", "firefox@beta", "microsoft-edge", "arc", "vivaldi",
     "opera", "librewolf", "zen", "zen-browser", "orion",
 }
+# Browsers Ubuntu ships as snaps (the dpkg "firefox"/"chromium-browser" packages are then transitional stubs).
+SNAP_BROWSERS = {"firefox", "chromium", "brave", "opera", "vivaldi", "microsoft-edge", "librewolf", "thunderbird"}
+# Where each browser updates itself (shown in the fix text); anything else: its About menu.
+BROWSER_ABOUT = {"Google Chrome": "chrome://settings/help", "Google Chrome Beta": "chrome://settings/help",
+                 "Chromium": "chrome://settings/help", "Brave Browser": "brave://settings/help", "Microsoft Edge": "edge://settings/help",
+                 "Vivaldi": "vivaldi://about", "Opera": "opera://about", "Firefox": "Firefox > About Firefox",
+                 "Firefox Developer Edition": "Firefox > About Firefox", "LibreWolf": "LibreWolf > About LibreWolf",
+                 "Arc": "Arc > Check for Updates", "Zen": "Zen > About Zen", "Zen Browser": "Zen > About Zen",
+                 "Orion": "Orion > Check for Updates"}
 MAC_BROWSER_APPS = [
     "Google Chrome.app", "Google Chrome Beta.app", "Chromium.app", "Brave Browser.app", "Firefox.app",
     "Firefox Developer Edition.app", "Microsoft Edge.app", "Arc.app", "Vivaldi.app", "Opera.app", "LibreWolf.app",
@@ -63,8 +73,14 @@ NETWORK_PACKAGES = {
     "libssh", "libssh2", "libssh-4", "git", "node", "nodejs", "tailscale", "nginx", "apache2", "httpd", "caddy",
     "ollama", "docker", "docker-ce", "containerd", "containerd.io", "colima", "samba", "cups", "avahi-daemon",
     "exim4", "postfix", "bind9", "dnsmasq", "unbound", "sudo", "gnupg", "gpg", "rsync", "nmap", "python3",
-    "libc6", "systemd", "openvpn", "wireguard-tools", "squid",
+    "libc6", "systemd", "openvpn", "wireguard-tools", "squid", "python", "libnghttp2", "libnghttp2-14", "nghttp2",
+    "libngtcp2", "c-ares", "libc-ares2", "gh", "mosh",
 }
+
+
+def network_package(name):
+    """Versioned Homebrew names count as their base package: python@3.14 -> python, openssl@3 -> openssl."""
+    return name in NETWORK_PACKAGES or name.split("@")[0] in NETWORK_PACKAGES
 
 
 def now():
@@ -138,6 +154,16 @@ def apt_cache_age(root):
     return min(ages) if ages else None
 
 
+def snap_names():
+    """Installed snap names (local `snap list`), [] without snap, None if snap list failed."""
+    if not shutil.which("snap"):
+        return []
+    rc, out, _ = run(["snap", "list"], timeout=30)
+    if rc != 0:
+        return None
+    return [l.split()[0] for l in out.splitlines()[1:] if l.strip()]
+
+
 def linux_checks(root):
     """(browser_item, app_item, other_item, cache_info) for dpkg/apt systems."""
     inst = dpkg_installed()
@@ -153,12 +179,25 @@ def linux_checks(root):
     stale = age is None or age > STALE_CACHE_DAYS
     stale_note = (f"local apt lists are {age} days old: versions published since are not visible (run `sudo apt update`)"
                   if age is not None else "age of the local apt lists unknown")
-    browsers = sorted(p for p in inst if p in LINUX_BROWSERS)
+    snaps = snap_names()
+    # A dpkg browser whose version says "snap" is a transitional stub: the real browser is the snap, updated by snapd.
+    stubs = {p for p in inst if p in LINUX_BROWSERS and "snap" in inst[p].lower()}
+    managed = sorted({n for n in (snaps or []) if n in SNAP_BROWSERS} | stubs)
+    browsers = sorted(p for p in inst if p in LINUX_BROWSERS and p not in stubs)
+    snap_note = (f"browser(s) managed by Snap: {', '.join(managed)}: their update state needs `snap refresh --list` "
+                 "(contacts the store, LOOKUP), not run in Pass 1" if managed else "")
+    if snaps is None:
+        snap_note = "snap list failed: Snap-managed browsers unknown"
     out_b = [{"name": p, "installed": up[p][2], "available": up[p][1], "source": "apt"} for p in browsers if p in up]
     if out_b:
         b = {"check": "browser_updates", "rule": "browser_outdated", "status": "finding", "severity": "HIGH", "outdated": out_b,
              "detail": f"{len(out_b)} outdated browser(s): " + ", ".join(f"{x['name']} {x['installed']} -> {x['available']}" for x in out_b[:5])
-             + ("; " + stale_note if stale else "")}
+             + ("; " + stale_note if stale else "") + ("; " + snap_note if snap_note else "")}
+        if managed:
+            b["snap_managed"] = managed
+    elif snap_note:
+        b = {"check": "browser_updates", "status": "not_checked", "snap_managed": managed,
+             "detail": snap_note + (f"; {len(browsers)} apt browser package(s) up to date" if browsers and not stale else "")}
     elif not browsers:
         b = {"check": "browser_updates", "status": "ok", "detail": "no browser installed as a dpkg package (snap/flatpak browsers: see snap_flatpak)"}
     elif stale:
@@ -166,7 +205,7 @@ def linux_checks(root):
     else:
         b = {"check": "browser_updates", "status": "ok", "detail": f"{len(browsers)} browser package(s) up to date in apt lists {age} days old"}
     net = [{"name": p, "installed": v[2], "available": v[1], "source": "apt" + (" (security)" if "security" in v[0] else "")}
-           for p, v in sorted(up.items()) if p not in LINUX_BROWSERS and (p in NETWORK_PACKAGES or "security" in v[0])]
+           for p, v in sorted(up.items()) if p not in LINUX_BROWSERS and (network_package(p) or "security" in v[0])]
     others = [p for p in up if p not in LINUX_BROWSERS and p not in {x["name"] for x in net}]
     if net:
         a = {"check": "app_updates", "rule": "app_outdated", "status": "finding", "severity": "MEDIUM", "outdated": net[:30],
@@ -210,13 +249,17 @@ def brew_outdated(plat):
     if rc != 0 or not out.strip():
         return None, {"reason": f"brew --cache failed (exit {rc})", "network_guard": guard}
     api = os.path.join(out.strip().splitlines()[-1], "api")
-    caches = [os.path.join(api, n) for n in ("formula.jws.json", "cask.jws.json") if os.path.isfile(os.path.join(api, n))]
-    if not caches:
+    kinds, caches = brew_api_caches(api)
+    if not kinds:
         return None, {"reason": "Homebrew API cache missing (brew would download it): run `brew update` yourself, then re-run",
                       "network_guard": guard}
     ages = [a for a in (age_days(c) for c in caches) if a is not None]
-    info = {"network_guard": guard, "brew_api_age_days": max(ages) if ages else None}
-    rc, out, _ = run(prefix + [brew, "outdated", "--json=v2"], timeout=180, env=BREW_ENV)
+    info = {"network_guard": guard, "brew_api_age_days": max(ages) if ages else None, "kinds_checked": sorted(kinds)}
+    # --greedy-auto-updates: without it brew skips `auto_updates true` casks (Chrome, Firefox, Brave, Arc, Slack, VS Code...);
+    # current Homebrew compares the installed app bundle version for them, so a self-updated app is not reported.
+    # Not --greedy: that also lists every `version :latest` cask, which always looks outdated.
+    only = [] if kinds == {"formula", "cask"} else (["--formula"] if "formula" in kinds else ["--cask"])
+    rc, out, _ = run(prefix + [brew, "outdated", "--json=v2", "--greedy-auto-updates"] + only, timeout=180, env=BREW_ENV)
     if rc == "timeout":
         info["reason"] = "brew outdated timed out"
         return None, info
@@ -228,6 +271,21 @@ def brew_outdated(plat):
         info["reason"] = f"brew outdated gave no JSON (exit {rc})"
         return None, info
     return data, info
+
+
+def brew_api_caches(api):
+    """({"formula", "cask"} present, cache files) for the local Homebrew API cache. Layouts: api/formula.jws.json and
+    api/cask.jws.json (Homebrew 4-6), api/internal/*.jws.json (Homebrew 7: one file for formulae and casks)."""
+    internal = sorted(glob.glob(os.path.join(api, "internal", "*.jws.json")))
+    if internal:
+        return {"formula", "cask"}, internal
+    kinds, files = set(), []
+    for kind in ("formula", "cask"):
+        f = os.path.join(api, kind + ".jws.json")
+        if os.path.isfile(f):
+            kinds.add(kind)
+            files.append(f)
+    return kinds, files
 
 
 def _ver(lst):
@@ -248,7 +306,7 @@ def brew_items(data, info):
         if not isinstance(f, dict):
             continue
         name = str(f.get("name", "?"))
-        if name in NETWORK_PACKAGES or name.split("@")[0] in NETWORK_PACKAGES:
+        if network_package(name):
             a.append({"name": name, "installed": _ver(f.get("installed_versions")), "available": str(f.get("current_version", "")),
                       "source": "brew formula"})
         else:
@@ -283,21 +341,22 @@ def _natkey(s):
 
 def reboot_check(plat, root, updates_text):
     if plat == "macos":
-        if updates_text is None:
-            return {"check": "reboot_required", "status": "not_checked", "detail": "P4-updates.txt missing (step 4.1 did not run)"}
-        if "No new software available" in updates_text:
-            return {"check": "reboot_required", "status": "ok", "detail": "cached softwareupdate list: no pending update"}
-        labels = []
-        for m in re.finditer(r"^\* Label: (.+)$\n\s+Title: ([^,\n]+)[^\n]*?Action: restart", updates_text, re.M | re.I):
-            labels.append(m.group(2).strip())
-        labels += [m.group(1).strip() for m in re.finditer(r"^\s+(.+?)\s*\([^)]*\),.*\[restart\]", updates_text, re.M)]
-        if labels:
-            return {"check": "reboot_required", "rule": "reboot_required", "status": "finding", "severity": "MEDIUM", "packages": labels[:5],
-                    "detail": f"{len(labels)} update(s) need a restart to install: {', '.join(labels[:5])}"}
-        if "Software Update found" in updates_text or "* Label:" in updates_text:
-            return {"check": "reboot_required", "status": "ok", "detail": "pending updates do not ask for a restart"}
-        return {"check": "reboot_required", "status": "not_checked",
-                "detail": "no cached softwareupdate list (open Software Update once); an installed update waiting for a restart is not visible otherwise"}
+        # `softwareupdate --list --no-scan` lists AVAILABLE updates (some marked "Action: restart", major upgrades
+        # included): those belong to the OS-updates check (step 4.1), not to "installed and waiting for a reboot".
+        # macOS keeps no reliable local flag for an installed update awaiting a restart, so this stays not_checked.
+        avail = []
+        if updates_text:
+            for m in re.finditer(r"^\* Label: (.+)$\n\s+Title: ([^,\n]+)[^\n]*?Action: restart", updates_text, re.M | re.I):
+                avail.append(m.group(2).strip())
+            avail += [m.group(1).strip() for m in re.finditer(r"^\s+(.+?)\s*\([^)]*\),.*\[restart\]", updates_text, re.M)]
+        item = {"check": "reboot_required", "status": "not_checked",
+                "reason": "macOS has no reliable local signal for an installed update waiting for a restart",
+                "detail": "macOS keeps no reliable local flag for an installed update waiting for a restart: check "
+                          "System Settings > General > Software Update for a Restart button"
+                          + (f"; available updates (not installed, see the OS updates check): {', '.join(avail[:5])}" if avail else "")}
+        if avail:
+            item["available_restart_updates"] = avail[:5]
+        return item
     if plat != "linux":
         return {"check": "reboot_required", "status": "not_checked", "detail": f"platform {plat} not supported"}
     for flag in ("/var/run/reboot-required", "/run/reboot-required"):
@@ -382,31 +441,40 @@ def collect(plat, root="", updates_text=None):
         stale_note = f"Homebrew API cache {info.get('brew_api_age_days')} days old (run `brew update`)" if data is not None and stale else ""
         old = [x for x in bundles if x["days_since_update"] is not None and x["days_since_update"] > BROWSER_STALE_DAYS
                and x["name"].lower().replace(" ", "-") not in {r["name"] for r in bb}]
+        stale_txt = ("browser app not updated for more than 45 days (cautious, from Info.plist mtime): "
+                     + ", ".join(f"{x['name']} {x['version']} ({x['days_since_update']} d)" for x in old[:5])
+                     + "; update and relaunch from " + ", ".join(f"{x['name']}: {BROWSER_ABOUT.get(x['name'], 'its About menu')}" for x in old[:5]))
         if bb:
             b = {"check": "browser_updates", "rule": "browser_outdated", "status": "finding", "severity": "HIGH", "outdated": bb,
-                 "detail": f"{len(bb)} outdated browser(s) (Homebrew): " + ", ".join(f"{x['name']} {x['installed']} -> {x['available']}" for x in bb[:5])}
+                 "detail": f"{len(bb)} outdated browser(s) (Homebrew): " + ", ".join(f"{x['name']} {x['installed']} -> {x['available']}" for x in bb[:5])
+                 + ("; also " + stale_txt if old else "")}
         elif old:
-            b = {"check": "browser_updates", "rule": "browser_stale", "status": "finding", "severity": "MEDIUM",
-                 "stale": old, "detail": "browser app not updated for more than 45 days (cautious, from Info.plist mtime): "
-                 + ", ".join(f"{x['name']} {x['version']} ({x['days_since_update']} d)" for x in old[:5])
-                 + "; open its About page (chrome://settings/help, about:preferences) to update and relaunch"}
+            b = {"check": "browser_updates", "rule": "browser_stale", "status": "finding", "severity": "MEDIUM", "detail": stale_txt}
         elif bundles:
-            b = {"check": "browser_updates", "status": "ok", "installed": bundles,
+            b = {"check": "browser_updates", "status": "ok",
                  "detail": f"{len(bundles)} browser app(s) updated within {BROWSER_STALE_DAYS} days (Info.plist mtime; relaunch not verified)"}
         else:
             b = {"check": "browser_updates", "status": "ok", "detail": "no third-party browser app found (Safari updates with macOS)"}
-        if old and bb:
+        if bundles:
+            b["installed"] = bundles  # every browser found, current ones included
+        if old:
             b["stale"] = old
+        casks_seen = data is not None and "cask" in (info.get("kinds_checked") or [])
         if data is None:
-            a = {"check": "app_updates", "status": "not_checked", "detail": brew_note + "; App Store and manually installed apps are never read"}
-            o = {"check": "other_updates", "status": "not_checked", "detail": brew_note}
+            a = {"check": "app_updates", "status": "not_checked", "reason": brew_note,
+                 "detail": brew_note + "; App Store and manually installed apps are never read"}
+            o = {"check": "other_updates", "status": "not_checked", "reason": brew_note, "detail": brew_note}
         else:
             if ba:
                 a = {"check": "app_updates", "rule": "app_outdated", "status": "finding", "severity": "MEDIUM", "outdated": ba[:30],
                      "detail": f"{len(ba)} outdated cask(s) or network-facing formula(e): " + ", ".join(x["name"] for x in ba[:6])
                      + ("; " + stale_note if stale_note else "")}
             elif stale:
-                a = {"check": "app_updates", "status": "not_checked", "detail": stale_note or "Homebrew API cache age unknown"}
+                a = {"check": "app_updates", "status": "not_checked", "reason": stale_note or "Homebrew API cache age unknown",
+                     "detail": stale_note or "Homebrew API cache age unknown"}
+            elif not casks_seen:
+                a = {"check": "app_updates", "status": "not_checked", "reason": "Homebrew cask API cache missing: casks not checked",
+                     "detail": "only formulae checked: the Homebrew cask API cache is missing (run `brew update` yourself)"}
             else:
                 a = {"check": "app_updates", "status": "ok", "detail": "no outdated Homebrew cask or network-facing formula (App Store apps not read)"}
             o = ({"check": "other_updates", "rule": "other_outdated", "status": "finding", "severity": "INFO", "count": bo,

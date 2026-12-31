@@ -57,11 +57,24 @@ MAX_V6_TARGETS = 32
 RFC1918 = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
 MIN_PREFIX = 22
 NUCLEI_TAGS = "panel,login,exposure,misconfig,tech"
-NUCLEI_EXCLUDE = "dos,fuzz,intrusive,sqli,rce,xss,ssrf,lfi,file-upload,bruteforce,default-login"
-CREDS_EXCLUDE = "dos,fuzz,sqli,rce,xss,ssrf,lfi,file-upload"
+NUCLEI_EXCLUDE = ("dos,fuzz,intrusive,sqli,rce,xss,ssrf,lfi,file-upload,bruteforce,default-login,"
+                  "cve,oast,xxe,ssti,cmdi,auth-bypass,takeover")
+# default-login templates are kept (that is the point), including the ones filed as a CVE for a hardcoded login.
+CREDS_EXCLUDE = "dos,fuzz,sqli,rce,xss,ssrf,lfi,file-upload,oast,xxe,ssti,cmdi,auth-bypass,takeover"
 # Admin, remote-access and database ports: CRITICAL when reachable from the internet or mapped by UPnP.
 SENSITIVE_PORTS = {21, 22, 23, 139, 445, 1433, 2375, 2376, 3306, 3389, 5000, 5001, 5432, 5900, 5901, 5902, 5903,
                    6379, 8080, 8291, 8443, 9200, 9222, 11434, 27017}
+# nmap's top 100 TCP ports (fixed copy of `nmap --top-ports 100`), plus ports home devices and agents use that
+# the top 100 miss (Plex, Home Assistant, Synology, MikroTik Winbox, Ollama, Chrome DevTools, Docker API, Redis,
+# TR-069, MQTT...). The external scan lists them explicitly (-p), with UPnP-mapped ports when known.
+TOP100_TCP = (7, 9, 13, 21, 22, 23, 25, 26, 37, 53, 79, 80, 81, 88, 106, 110, 111, 113, 119, 135, 139, 143, 144, 179, 199,
+              389, 427, 443, 444, 445, 465, 513, 514, 515, 543, 544, 548, 554, 587, 631, 646, 873, 990, 993, 995, 1025, 1026,
+              1027, 1028, 1029, 1110, 1433, 1720, 1723, 1755, 1900, 2000, 2001, 2049, 2121, 2717, 3000, 3128, 3306, 3389,
+              3986, 4899, 5000, 5009, 5051, 5060, 5101, 5190, 5357, 5432, 5631, 5666, 5800, 5900, 6000, 6001, 6646, 7070,
+              8000, 8008, 8009, 8080, 8081, 8443, 8888, 9100, 9999, 10000, 32768, 49152, 49153, 49154, 49155, 49156, 49157)
+HOME_EXTRA_PORTS = {32400, 8123, 5001, 8291, 11434, 9222, 2375, 2376, 6379, 7547, 1883, 8883, 8086, 9000, 9090, 8006,
+                    5601, 9200, 27017, 3389, 5901, 51413, 8384, 4443, 10443, 8880}
+MAX_EXT_PORTS = 300
 HTTP_SERVICES = re.compile(r"^(http|https|http-alt|http-proxy|https-alt|ssl/http|upnp|ipp)$")
 ADMIN_HINT = re.compile(r"router|admin|config|login|diskstation|\bnas\b|camera|webcam|ipcam|dvr|nvr|printer|management|"
                         r"web ?ui|gateway|modem|mikrotik|routeros|ubiquiti|unifi|synology|qnap|hikvision|dahua|tp-?link|"
@@ -177,19 +190,29 @@ def nmap_lan_cmd(nmap, cidr):
     return [nmap, "-sT", "-sV", "--version-intensity", "5", "--top-ports", "200", "--max-rate", "50", "-T3", "-n", "-oX", "-", cidr]
 
 
-def nmap_ext_cmd(nmap, ip):
+def ext_ports(extra=()):
+    """nmap's top 100 TCP + sensitive and home ports + UPnP-mapped ports (capped), sorted."""
+    ports = set(TOP100_TCP) | SENSITIVE_PORTS | HOME_EXTRA_PORTS
+    for x in extra:
+        if isinstance(x, int) and 0 < x < 65536 and len(ports) < MAX_EXT_PORTS:
+            ports.add(x)
+    return sorted(ports)
+
+
+def nmap_ext_cmd(nmap, ip, extra_ports=()):
     v6 = ipaddress.ip_address(ip).version == 6
-    return [nmap] + (["-6"] if v6 else []) + ["-Pn", "-sT", "--top-ports", "100", "--max-rate", "20", "-T3", "-n", "-oX", "-", ip]
+    plist = ",".join(str(x) for x in ext_ports(extra_ports))
+    return [nmap] + (["-6"] if v6 else []) + ["-Pn", "-sT", "-p", "T:" + plist, "--max-rate", "20", "-T3", "-n", "-oX", "-", ip]
 
 
 def nuclei_cmd(nuclei, targets_file):
     return [nuclei, "-l", targets_file, "-tags", NUCLEI_TAGS, "-exclude-tags", NUCLEI_EXCLUDE, "-rl", "10", "-c", "5",
-            "-timeout", "5", "-jsonl", "-silent", "-omit-raw", "-duc", "-nc"]
+            "-timeout", "5", "-jsonl", "-silent", "-omit-raw", "-duc", "-nc", "-ni"]
 
 
 def creds_cmd(nuclei, targets_file):
     return [nuclei, "-l", targets_file, "-tags", "default-login", "-exclude-tags", CREDS_EXCLUDE, "-rl", "2", "-c", "1",
-            "-timeout", "5", "-jsonl", "-silent", "-omit-raw", "-duc", "-nc"]
+            "-timeout", "5", "-jsonl", "-silent", "-omit-raw", "-duc", "-nc", "-ni"]
 
 
 # --------------------------------------------------------------------------- parsers
@@ -315,7 +338,9 @@ def kev_match(hosts, kev):
             label = _norm(f"{p.get('product', '')} {p.get('extrainfo', '')}")
             hits = set()
             for (vend, prod), cves in idx.items():
-                ok = any((cv == vend or (len(cv) >= 4 and (cv in vend or vend in cv))) and (cp == prod or prod in cp or cp in prod)
+                # substring matches need at least 4 characters on the CPE side ("os" must not match "routeros")
+                ok = any((cv == vend or (len(cv) >= 4 and (cv in vend or vend in cv)))
+                         and (cp == prod or (len(cp) >= 4 and (prod in cp or cp in prod)))
                          for cv, cp in cands)
                 if not ok and label:
                     ok = vend in label and prod in label
@@ -359,12 +384,19 @@ def nvd_lookup(hosts, kev_ids, fetch=default_fetch, sleep=time.sleep):
                 c23 = nvd_cpe23(c)
                 if c23:
                     cpes.setdefault(c23, []).append((h["ip"], p["port"]))
-    findings, queried, errors = [], 0, []
+    findings, queried, errors, unknown = [], 0, [], []
     for i, (c23, where) in enumerate(sorted(cpes.items())[:NVD_MAX_QUERIES]):
         if i:
             sleep(NVD_DELAY_S)
         try:
             data = json.loads(fetch(NVD_URL + urllib.parse.quote(c23, safe=":*"), 30))
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 404):  # this CPE is unknown to NVD (nmap guessed a name): next CPE, not a dead API
+                unknown.append(c23)
+                queried += 1
+                continue
+            errors.append(f"{c23}: HTTP {e.code}")
+            break
         except (OSError, ValueError, urllib.error.URLError) as e:
             errors.append(f"{c23}: {e.__class__.__name__}")
             break
@@ -382,7 +414,7 @@ def nvd_lookup(hosts, kev_ids, fetch=default_fetch, sleep=time.sleep):
                                  "cpe": c23, "cves": [c for c, _ in keep][:10], "reachability": "UNKNOWN",
                                  "detail": f"{len(keep)} CVE(s) for {c23} in KEV or CVSS >= 7.0 (e.g. {', '.join(c for c, _ in keep[:3])}); reachability UNKNOWN"})
     sec = {"checked": not errors and queried == min(len(cpes), NVD_MAX_QUERIES), "cpes": len(cpes), "queried": queried,
-           "skipped_over_cap": max(0, len(cpes) - NVD_MAX_QUERIES)}
+           "skipped_over_cap": max(0, len(cpes) - NVD_MAX_QUERIES), "unknown_to_nvd": unknown[:10]}
     if errors:
         sec.update({"status": "not_checked", "reason": "NVD unreachable or rate-limited: " + "; ".join(errors)})
     else:
@@ -766,6 +798,20 @@ def load_record(p):
     return rec, targets
 
 
+def _fam(ip):
+    return "v6" if ipaddress.ip_address(ip).version == 6 else "v4"
+
+
+def upnp_mapped_ports(p):
+    """External TCP ports the router mapped by UPnP in the last LAN run (local file, may be absent)."""
+    try:
+        data = load_evidence(p["out"])
+    except HomeError:
+        return []
+    return sorted({f["port"] for f in data.get("findings", []) if f.get("section") == "upnp" and f.get("proto", "TCP") == "TCP"
+                   and isinstance(f.get("port"), int)})
+
+
 def plan_external(workdir, runner=default_runner, which=shutil.which):
     p = paths(workdir)
     rec, targets = load_record(p)
@@ -776,47 +822,80 @@ def plan_external(workdir, runner=default_runner, which=shutil.which):
         raise HomeError(f"the home IP was recorded {round(age_h)} h ago: home IPs change, re-record it at home today (--record-public-ip --go)")
     if not nmap:
         warnings.append("nmap not found on PATH: the external scan cannot run")
-    return {"mode": "external", "targets": targets, "tools": {"nmap": nmap}, "wan_check": rec.get("wan_check"),
-            "commands": [nmap_ext_cmd(nmap["path"], t) for t in targets] if nmap else [], "lookups": list(EGRESS_URLS.values()),
-            "warnings": warnings, "out": p["out"]}
+    extra = upnp_mapped_ports(p)
+    return {"mode": "external", "targets": targets, "tools": {"nmap": nmap}, "wan_check": rec.get("wan_check"), "upnp_ports": extra,
+            "commands": [nmap_ext_cmd(nmap["path"], t, extra) for t in targets] if nmap else [], "lookups": list(EGRESS_URLS.values()),
+            "warnings": warnings + ["a recorded address family (IPv4 or IPv6) is scanned only if the current network has a public "
+                                    "address of the same family to compare with: an IPv4-only hotspot leaves IPv6 not_checked"],
+            "out": p["out"]}
 
 
 def assert_off_home(rec, current):
-    if not current:
-        raise HomeError("could not read the current public IP: cannot prove you are off the home network; refusing")
-    if rec.get("v4") and current.get("v4") == rec["v4"]:
-        raise HomeError("the current public IPv4 is the recorded home IP: you are still on the home network, and a scan "
-                        "through your own router proves nothing. Switch to your phone's hotspot and retry")
-    if current.get("v6"):
-        cur = ipaddress.ip_address(current["v6"])
-        for t in rec.get("v6") or []:
-            if cur in ipaddress.ip_network(f"{t}/64", strict=False):
-                raise HomeError("the current IPv6 is inside the home /64: you are still on the home network; switch to your phone's hotspot")
+    """Families ({"v4", "v6"}) proven off the home network. Each recorded family is compared with the SAME family of the
+    current egress; a recorded family the current network cannot show is not verifiable and is left out (not scanned).
+    Raises if any comparable family is still the home one, or if no recorded family can be verified."""
+    current = current or {}
+    verified, home = set(), []
+    if rec.get("v4"):
+        if current.get("v4"):
+            if current["v4"] == rec["v4"]:
+                home.append("the current public IPv4 is the recorded home IP")
+            else:
+                verified.add("v4")
+    if rec.get("v6"):
+        if current.get("v6"):
+            cur = ipaddress.ip_address(current["v6"])
+            if any(cur in ipaddress.ip_network(f"{t}/64", strict=False) for t in rec["v6"]):
+                home.append("the current IPv6 is inside a home /64")
+            else:
+                verified.add("v6")
+    if home:
+        raise HomeError("; ".join(home) + ": you are still on the home network, and a scan through your own router proves "
+                        "nothing. Switch to your phone's hotspot and retry")
+    if not verified:
+        raise HomeError("could not read a current public IP of the same family as the recorded one(s): cannot prove you "
+                        "are off the home network; refusing")
+    return verified
 
 
 def run_external(workdir, plan, runner=default_runner, fetch=default_fetch, timeout=1800):
     p = paths(workdir)
     rec, targets = load_record(p)
-    assert_off_home(rec, egress_ips(fetch))
+    verified = assert_off_home(rec, egress_ips(fetch))
     for d in (p["audit"], p["ev"], os.path.join(p["audit"], "raw"), p["raw"]):
         mkdir_private(d)
     nmap = plan["tools"]["nmap"]
     if not nmap:
         return {"external": {"checked": False, "status": "not_checked", "reason": "nmap not installed"}}, []
-    findings, errors, scanned = [], [], []
+    extra = plan.get("upnp_ports") or []
+    recorded = {_fam(t) for t in targets}
+    fam_ok = {f: f in verified for f in recorded}
+    findings, errors = [], []
+    scanned = 0
+    for f in sorted(recorded - verified):
+        errors.append(f"{'IPv4' if f == 'v4' else 'IPv6'} not scanned: the current network shows no public "
+                      f"{'IPv4' if f == 'v4' else 'IPv6'} to prove it is not the home one")
     for i, t in enumerate(targets):
-        rc, out, _ = runner(nmap_ext_cmd(nmap["path"], t), timeout)
+        fam = _fam(t)
+        if fam not in verified:
+            continue
+        rc, out, _ = runner(nmap_ext_cmd(nmap["path"], t, extra), timeout)
         try:
             if rc != 0:
                 raise ValueError(f"exit {rc}")
             hosts, clean = parse_nmap_xml(out)
             write_private(os.path.join(p["raw"], f"T4-external-{i}.xml"), clean)
             findings += external_findings(t, hosts)
-            scanned.append(t)
+            scanned += 1
         except (ValueError, ET.ParseError) as e:
-            errors.append(f"target {i}: nmap failed ({e})")
-    sec = {"checked": not errors, "status": ("finding" if findings else "ok") if not errors else "not_checked", "targets": len(targets),
-           "scanned": len(scanned), "tool": nmap, "wan_check": rec.get("wan_check"), "ports": "top 100 TCP"}
+            fam_ok[fam] = False
+            errors.append(f"target {i} ({'IPv4' if fam == 'v4' else 'IPv6'}): nmap failed ({e})")
+    checked = all(fam_ok.values())
+    # never downgrade: a port found open stays a finding even when another target or family could not be scanned
+    status = "finding" if findings else ("ok" if checked else "not_checked")
+    sec = {"checked": checked, "status": status, "v4_checked": fam_ok.get("v4"), "v6_checked": fam_ok.get("v6"),
+           "targets": len(targets), "scanned": scanned, "tool": nmap, "wan_check": rec.get("wan_check"),
+           "ports": f"{len(ext_ports(extra))} TCP (nmap top 100 + home and admin ports + {len(extra)} UPnP-mapped)"}
     if errors:
         sec["reason"] = "; ".join(errors)
     return {"external": sec}, findings

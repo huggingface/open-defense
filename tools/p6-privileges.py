@@ -7,12 +7,14 @@ Checks (binary names only, never arguments, never the sudoers file itself):
       NOPASSWD: ALL (or a root-equivalent binary: shell, editor, interpreter, package manager...)
         CRITICAL if AI agents run on this machine (an agent can become root without asking you),
         HIGH otherwise; NOPASSWD limited to other commands: MEDIUM.
+      `Defaults !authenticate` (global, in "Matching Defaults entries") makes every listed rule NOPASSWD;
+      `Defaults!<cmd> !authenticate` makes that command NOPASSWD. Negated commands (`!/usr/bin/su`) are ignored.
       "a password is required" / "may not run sudo": ok. sudo missing, error or timeout: not_checked.
   - agents_as_root: AI agent or model-server processes (claude, codex, opencode, gemini, agy, aider,
-    goose, cursor-agent, ollama, vllm, llama-server, *mcp*, chrome/chromium) with uid 0 in
+    goose, copilot, antigravity, cursor-agent, ollama, vllm, llama-server, *mcp*, chrome/chromium/brave/headless_shell) with uid 0 in
     P5-procs.txt: CRITICAL. The audit itself running as euid 0: HIGH (the shell or agent that
     started it is root). Other root processes whose name merely contains "agent" (system daemons
-    such as UserEventAgent or cloud guest agents) are listed for review, never scored.
+    such as cloud guest agents) are listed for review, never scored; OS binaries (sys=1) are skipped.
 Writes JSON with status ok | finding | not_checked per item. Never "ok" by default.
 
 Usage:
@@ -35,8 +37,10 @@ AI_AGENT_RE = re.compile(
 # Autonomous agents (used to rate NOPASSWD): the same list without the browsers.
 AUTONOMOUS_RE = re.compile(
     r"^(claude|codex|opencode|gemini|agy|antigravity|aider|goose|cursor-agent|open-interpreter|interpreter|copilot)$|mcp", re.I)
-# Anything P5-procs.txt matched (same pattern as step 5.4): reviewed when root, not scored.
-AGENTISH_RE = re.compile(r"claude|codex|opencode|gemini|agy|agent|mcp|ollama|vllm|chrome", re.I)
+# Anything P5-procs.txt matched (same pattern as step 5.4, PROC_NAME_RE in tools/pass1_steps.py): reviewed when
+# root, not scored. Lines marked sys=1 (binary of the OS itself: /System, /usr/libexec, /usr/sbin...) are skipped.
+AGENTISH_RE = re.compile(r"claude|codex|opencode|gemini|agy|antigravity|agent|mcp|ollama|vllm|llama|chrom|brave|headless_shell|"
+                         r"aider|goose|copilot|interpreter", re.I)
 # Binaries that give a root shell whatever their arguments (interpreters, shells, editors, pagers...).
 ROOT_ALWAYS = {
     "all", "sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "su", "sudo", "doas", "env", "nice", "nohup",
@@ -73,12 +77,46 @@ def _spec(cmd):
     parts = cmd.strip().split()
     if not parts:
         return None
+    if parts[0].startswith("!"):  # negated command (`!/usr/bin/su`): a denial, never a grant
+        return None
     if parts[0].upper() == "ALL":
         return ("ALL", False, False)
     if parts[0].startswith("sha") and ":" in parts[0] and len(parts) > 1:  # digest prefix: sha256:<hex> /path
         parts = parts[1:]
     args = parts[1:]
     return (os.path.basename(parts[0]), bool(args), any("*" in a or "?" in a for a in args) or "*" in parts[0])
+
+
+def _defaults_options(text):
+    """(global_authenticate, [command specs with !authenticate]) from the Defaults sections of `sudo -l` output.
+    global_authenticate: False when `!authenticate` is in "Matching Defaults entries" (last value wins), else True."""
+    auth, cmd_specs, sec = True, [], None
+    for line in text.splitlines():
+        low = line.lower()
+        if re.search(r"matching defaults entries", low):
+            sec = "global"
+            continue
+        if re.search(r"runas and command-specific defaults", low):
+            sec = "cmd"
+            continue
+        if not line.strip() or re.search(r"may run the following commands", low):
+            sec = None
+            continue
+        if sec == "global" and line.startswith((" ", "\t")):
+            for opt in line.split(","):
+                o = opt.strip()
+                if o == "!authenticate":
+                    auth = False
+                elif o == "authenticate":
+                    auth = True
+        elif sec == "cmd" and line.startswith((" ", "\t")):
+            m = re.match(r"^\s*Defaults!(\S.*?)\s+((?:!?\w+(?:=\S*)?\s*,?\s*)+)$", line)
+            if m and "!authenticate" in [o.strip() for o in m.group(2).split(",")]:
+                for c in m.group(1).split(","):
+                    sp = _spec(c)
+                    if sp:
+                        cmd_specs.append(sp)
+    return auth, cmd_specs
 
 
 def parse_sudo_list(text):
@@ -104,6 +142,7 @@ def parse_sudo_list(text):
             cur = None
     if cur:
         entries.append(cur)
+    auth, no_auth_cmds = _defaults_options(text)
     for e in entries:
         body = re.sub(r"^\([^)]*\)\s*", "", e)
         nop = False
@@ -121,7 +160,9 @@ def parse_sudo_list(text):
                 tok = m.group(2)
             sp = _spec(tok)
             if sp:
-                (nopw if nop else pw).append(sp)
+                # `Defaults !authenticate`: no rule asks for a password, whatever its tag
+                (nopw if nop or not auth else pw).append(sp)
+    nopw += [sp for sp in no_auth_cmds if sp not in nopw]
     return nopw, pw
 
 
@@ -133,9 +174,9 @@ def read_procs(path):
         return None
     out = []
     for line in text.splitlines():
-        m = re.match(r"^PROC pid=(\S+) uid=(\S+) name=(.*)$", line.strip())
+        m = re.match(r"^PROC pid=(\S+) uid=(\S+) name=(.*?)( sys=1)?$", line.strip())
         if m:
-            out.append({"pid": m.group(1), "uid": m.group(2), "name": m.group(3).strip()})
+            out.append({"pid": m.group(1), "uid": m.group(2), "name": m.group(3).strip(), "sys": bool(m.group(4))})
     return out
 
 
@@ -168,6 +209,7 @@ def sudo_check(agents_present, sudo_output=None, sudo_rc=None, euid=None):
         return {"check": "sudo_nopasswd", "status": "ok",
                 "detail": f"no NOPASSWD rule ({len(pw)} rule(s) need a password; sudo answered without one: credentials were cached)"}
     names = sorted({sp[0] for sp in nopw})
+    why_nopw = "" if _defaults_options(text)[0] else " (`Defaults !authenticate`: no rule asks for a password)"
     root_eq = sorted({sp[0] for sp in nopw if root_equivalent(*sp)})
     if root_eq:
         sev = "CRITICAL" if agents_present is not False else "HIGH"
@@ -176,9 +218,9 @@ def sudo_check(agents_present, sudo_output=None, sudo_rc=None, euid=None):
                "no AI agent process seen right now")
         return {"check": "sudo_nopasswd", "rule": "sudo_nopasswd", "status": "finding", "severity": sev, "scope": "root_equivalent",
                 "commands": names[:20],
-                "detail": f"sudo without password for {', '.join(root_eq[:6])} (root-equivalent); {who}"}
+                "detail": f"sudo without password for {', '.join(root_eq[:6])} (root-equivalent){why_nopw}; {who}"}
     return {"check": "sudo_nopasswd", "rule": "sudo_nopasswd", "status": "finding", "severity": "MEDIUM", "scope": "limited",
-            "commands": names[:20], "detail": f"sudo without password limited to {len(names)} command(s): {', '.join(names[:6])}"}
+            "commands": names[:20], "detail": f"sudo without password limited to {len(names)} command(s): {', '.join(names[:6])}{why_nopw}"}
 
 
 def agents_root_check(procs, euid=None):
@@ -187,7 +229,7 @@ def agents_root_check(procs, euid=None):
         return {"check": "agents_as_root", "status": "not_checked", "detail": "P5-procs.txt missing or unreadable (step P5 did not run)"}
     roots = [p for p in procs if p["uid"] == "0"]
     agents = sorted({p["name"] for p in roots if AI_AGENT_RE.search(p["name"])})
-    review = sorted({p["name"] for p in roots if p["name"] not in agents and AGENTISH_RE.search(p["name"])})
+    review = sorted({p["name"] for p in roots if p["name"] not in agents and not p.get("sys") and AGENTISH_RE.search(p["name"])})
     why = []
     sev = None
     if agents:

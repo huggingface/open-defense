@@ -283,7 +283,9 @@ class P4AppsUpdates(unittest.TestCase):
         self.assertEqual((it["browser_updates"]["severity"], it["browser_updates"]["outdated"][0]["name"]), ("HIGH", "firefox"))
         self.assertEqual(sorted(x["name"] for x in it["app_updates"]["outdated"]), ["curl", "slack"])
         self.assertEqual(it["other_updates"]["count"], 2)
-        self.assertEqual(it["reboot_required"]["packages"], ["macOS Tahoe 26.7.4"])
+        # macOS: available restart updates are named, never a pending reboot (P4-030 covers them)
+        self.assertEqual(it["reboot_required"]["status"], "not_checked")
+        self.assertEqual(it["reboot_required"]["available_restart_updates"], ["macOS Tahoe 26.7.4"])
 
     def test_macos_without_brew_and_stale_browser_bundle(self):
         plist = os.path.join(self.root, "Applications", "Google Chrome.app", "Contents", "Info.plist")
@@ -305,7 +307,7 @@ class P4AppsUpdates(unittest.TestCase):
             its, _ = apps.collect("macos", self.root, "Software Update Tool\n\nNo new software available.\n")
         it = {i["check"]: i for i in its}
         self.assertEqual(it["browser_updates"]["status"], "ok")
-        self.assertEqual(it["reboot_required"]["status"], "ok")
+        self.assertEqual(it["reboot_required"]["status"], "not_checked")
 
     def test_brew_runs_only_with_local_api_cache_no_auto_update_and_no_network_sandbox(self):
         cache = os.path.join(self.td, "brewcache")
@@ -524,7 +526,8 @@ class T4Guards(unittest.TestCase):
         self.assertEqual(hs.nmap_lan_cmd("nmap", "192.168.1.0/24")[:13],
                          ["nmap", "-sT", "-sV", "--version-intensity", "5", "--top-ports", "200", "--max-rate", "50", "-T3", "-n", "-oX", "-"])
         c = hs.nuclei_cmd("nuclei", "t.txt")
-        self.assertEqual(c[c.index("-exclude-tags") + 1], "dos,fuzz,intrusive,sqli,rce,xss,ssrf,lfi,file-upload,bruteforce,default-login")
+        self.assertEqual(c[c.index("-exclude-tags") + 1], "dos,fuzz,intrusive,sqli,rce,xss,ssrf,lfi,file-upload,bruteforce,default-login,"
+                                                         "cve,oast,xxe,ssti,cmdi,auth-bypass,takeover")
         self.assertNotIn("-o", c)
         cc = hs.creds_cmd("nuclei", "p.txt")
         self.assertEqual((cc[cc.index("-rl") + 1], cc[cc.index("-c") + 1]), ("2", "1"))
@@ -669,8 +672,8 @@ class T4Runs(unittest.TestCase):
             hs.assert_off_home(rec, {"v4": HOTSPOT_V4, "v6": "2a0f:aaaa:1:2::9999"})
         with self.assertRaises(hs.HomeError):
             hs.assert_off_home(rec, {})
-        # from the hotspot: scanned, only the recorded targets
-        net.egress = {"v4": HOTSPOT_V4}
+        # from the hotspot (dual-stack, another /64): scanned, only the recorded targets
+        net.egress = {"v4": HOTSPOT_V4, "v6": "2a0f:bbbb:9:9::1"}
         nmap_before = len([c for c in net.calls if c[0].endswith("nmap")])
         sections, findings = hs.run_external(self.td, plan, runner=net.runner, fetch=net.fetch)
         scans = [c for c in net.calls if c[0].endswith("nmap")][nmap_before:]

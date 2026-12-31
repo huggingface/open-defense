@@ -349,7 +349,11 @@ def t4_findings(t4, reg, areas):
 def t4_section_fresh(t4, f):
     """(ok, why): the section that found f ran again after the import, and completed."""
     sec = (t4.get("sections") or {}).get(f.get("section")) or {}
-    if not sec.get("checked"):
+    checked = sec.get("checked")
+    if not checked and f.get("section") == "external":  # an IPv4-only hotspot still verifies the IPv4 target
+        fam = "v6" if ":" in str(f.get("target") or "") else "v4"
+        checked = sec.get(fam + "_checked") is True
+    if not checked:
         return False, f"T4 section {f.get('section')} not checked in the fresh run"
     if not sec.get("generated") or sec["generated"] <= f.get("t4_generated", ""):
         return False, f"T4 section {f.get('section')} ({sec.get('generated')}) is not newer than the run that found this ({f.get('t4_generated')})"
@@ -726,7 +730,8 @@ def describe_predicate(p, f):
         ports = [f["port"]] if f.get("port") is not None else f.get("ports") or []
         return f"fresh T1-reach.json (newer than the import) tested port(s) {ports} and none is in {p['open_rules']}"
     if op == "t4_rule_absent":
-        return (f"fresh T4-home.json whose {f.get('section')} section ran after the import shows no {', '.join(p['rules'])} "
+        rules = [f.get("rule")] if p.get("same_rule") and f.get("rule") in p["rules"] else p["rules"]
+        return (f"fresh T4-home.json whose {f.get('section')} section ran after the import shows no {', '.join(rules)} "
                 f"for {f.get('target')} port {f.get('port')}")
     if op == "revoke_list_valid":
         return "./audit/revoke-list.json passes d3-contain's validator (non-empty, required fields, no token value)"
@@ -1072,7 +1077,8 @@ def eval_predicate(p, ev_dir, f, ctx, t1=None, t4=None):
     if op == "t4_rule_absent":
         if t4 is None:
             raise ValueError("no T4 evidence")
-        still = [x for x in t4["findings"] if x.get("rule") in p["rules"] and x.get("target") == f.get("target") and x.get("port") == f.get("port")]
+        rules = [f.get("rule")] if p.get("same_rule") and f.get("rule") in p["rules"] else p["rules"]
+        still = [x for x in t4["findings"] if x.get("rule") in rules and x.get("target") == f.get("target") and x.get("port") == f.get("port")]
         return not still, (f"still present: {len(still)}" if still else f"{f.get('target')} port {f.get('port')} gone")
     if op == "revoke_list_valid":
         d3 = load_module("od_d3_fix", os.path.join(ctx["tools_dir"], "d3-contain.py"))

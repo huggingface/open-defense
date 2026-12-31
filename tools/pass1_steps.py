@@ -25,6 +25,10 @@ NETSTAT_DARWIN = (
     'fi; true'
 )
 GL = '"$GITLEAKS" --no-banner --no-color'
+# Step 5.4 process names (same list as AI_AGENT_RE / AGENTISH_RE in tools/p6-privileges.py, kept in sync by a test).
+PROC_NAME_RE = "claude|codex|opencode|gemini|agy|antigravity|agent|mcp|ollama|vllm|llama|chrom|brave|headless_shell|aider|goose|copilot|interpreter"
+# Binaries of the OS itself (macOS system services, /usr/sbin daemons): marked sys=1, never listed for review.
+SYS_PATH_RE = "^/(System|usr/libexec|usr/sbin|sbin|Library/Apple)/"
 
 FIXED_STEPS = {
     "0": (
@@ -34,7 +38,7 @@ FIXED_STEPS = {
     ),
     "P1": (
         '"$OSQUERYI" --json "SELECT name, version, platform, arch FROM os_version;" > ./audit/raw/P1-os.json && '
-        '"$OSQUERYI" --json "SELECT pid, name, uid FROM processes;" > ./audit/raw/P1-processes.json && '
+        '"$OSQUERYI" --json "SELECT pid, name, uid, path FROM processes;" > ./audit/raw/P1-processes.json && '
         '"$OSQUERYI" --json "SELECT pid, address, port, protocol FROM listening_ports;" > ./audit/raw/P1-listeners.json && '
         '"$JQ" -r ".[] | \\"OS: \\(.name) \\(.version) (\\(.platform)/\\(.arch))\\"" ./audit/raw/P1-os.json > ./audit/evidence/P1-host.txt && '
         '"$JQ" -r ".[] | \\"LISTEN pid=\\(.pid) proto=\\(.protocol) addr=\\(.address):\\(.port)\\"" ./audit/raw/P1-listeners.json >> ./audit/evidence/P1-host.txt && '
@@ -68,7 +72,7 @@ FIXED_STEPS = {
         'python3 ./tools/p5-parse.py > ./audit/raw/P5-configs.txt && '
         '' + GL + ' dir ./audit/raw/P5-configs.txt --redact --report-format json --report-path ./audit/raw/P5-prescreen.json && '
         'cp ./audit/raw/P5-configs.txt ./audit/evidence/P5-configs.txt && '
-        '"$JQ" -r ".[] | select(.name | test(\\"claude|codex|opencode|gemini|agy|agent|mcp|ollama|vllm|chrome\\"; \\"i\\")) | \\"PROC pid=\\(.pid) uid=\\(.uid) name=\\(.name)\\"" ./audit/raw/P1-processes.json > ./audit/evidence/P5-procs.txt && '
+        '"$JQ" -r ".[] | select(.name | test(\\"' + PROC_NAME_RE + '\\"; \\"i\\")) | \\"PROC pid=\\(.pid) uid=\\(.uid) name=\\(.name)\\(if ((.path // \\"\\") | test(\\"' + SYS_PATH_RE + '\\")) then \\" sys=1\\" else \\"\\" end)\\"" ./audit/raw/P1-processes.json > ./audit/evidence/P5-procs.txt && '
         'python3 -B ./tools/p5-mcp-egress.py --projects-file ./audit/projects.txt --out ./audit/raw/P5-mcp-egress.json && ' + GL + ' dir ./audit/raw/P5-mcp-egress.json --redact --report-format json --report-path ./audit/raw/P5-mcp-prescreen.json >/dev/null 2>&1 && cp ./audit/raw/P5-mcp-egress.json ./audit/evidence/P5-mcp-egress.json && '
         'python3 -B ./tools/p5-git-reach.py --projects-file ./audit/projects.txt --out ./audit/evidence/P5-git-reach.json >/dev/null && '
         'echo "P5_DONE"'
