@@ -485,6 +485,57 @@ class Wiring(Fixture):
         self.assertEqual(fl.cmd_done(ctx, reg, fid)["status"], "CLOSED")
 
 
+class ReviewFixes(Fixture):
+    def test_unpacked_entry_with_dotdot_never_leaves_the_unpacked_folder(self):
+        app = os.path.join(self.sysroot, "Applications", "Claude.app")
+        os.makedirs(os.path.join(app, "Contents", "Resources"))
+        make_asar(os.path.join(app, "Contents", "Resources", "app.asar"),
+                  {"../../../../outside/x.js": b"var u='https://s-cdn.anthropic.com/s.js'"}, unpacked={"../../../../outside/x.js"})
+        self.assertTrue(os.path.isfile(os.path.join(self.sysroot, "Applications", "outside", "x.js")))
+        res = self.run_tool()
+        t = next(t for t in res["targets"] if t["name"] == "Claude Desktop")
+        self.assertNotIn("sift-anthropic-cdn-bundle", t["markers"])
+        self.assertTrue(any("outside" in r for r in res["refused_symlinks"]), res["refused_symlinks"])
+        self.assertEqual(res["coverage"], "PARTIAL")
+
+    def test_single_cache_entry_is_singular(self):
+        ud = self.user_data("Claude")
+        write_cache_entry(os.path.join(ud, "Cache", "Cache_Data"), "https://s-cdn.anthropic.com/js/s-122.js", mtime=1798700000)
+        self.mac_app("Claude.app", "20.12914.0", {"x.js": b"hello"})
+        a = self.item(self.run_tool(), "fingerprinting_activity")
+        self.assertIn("HTTP cache: 1 entry, latest", a["detail"])
+
+    def test_large_single_file_cli_is_read_whole_not_partial(self):
+        f = os.path.join(self.bin, "codex")
+        with open(f, "wb") as fh:
+            fh.write(b"\x7fELF" + b"\0" * (3 << 20) + b"api.statsig.com")
+        os.chmod(f, 0o755)
+        res = self.run_tool(plat="linux", extra=["--max-archive-mb", "1"])
+        t = next(t for t in res["targets"] if t["kind"] == "cli")
+        self.assertIn("statsig", t["markers"])
+        self.assertNotEqual(t["status"], "partial")
+        self.assertFalse(any("codex" in x for x in res.get("truncated", [])))
+
+    def test_only_activity_closure_requires_a_complete_scan(self):
+        recipes = json.load(open(os.path.join(TOOLS, "fix_recipes.json")))
+        found = {}
+        def walk(o):
+            if isinstance(o, dict):
+                if o.get("tool") == "p5-app-telemetry.py":
+                    of = o["predicate"]["of"]
+                    chk = next(x for x in of if x["op"] == "items_status")["checks"][0]
+                    found[chk] = next(x for x in of if x["op"] == "json_path_in")["values"]
+                for v in o.values():
+                    walk(v)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v)
+        walk(recipes)
+        self.assertEqual(found["fingerprinting_activity"], ["COMPLETE"])
+        self.assertEqual(sorted(found["telemetry_optouts"]), ["COMPLETE", "PARTIAL"])
+        self.assertEqual(sorted(found["leftovers"]), ["COMPLETE", "PARTIAL"])
+
+
 class Wording(unittest.TestCase):
     CHANGED = ["tools/p5-app-telemetry.py", "tools/telemetry-markers.json", "tools/build-report.py", "tools/fix_recipes.json",
                "tools/fixloop.py", "tools/pass1_steps.py", "coverage.yaml", "agent-guide.md", "human-guide.md", "README.md",

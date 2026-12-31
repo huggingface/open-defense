@@ -745,7 +745,8 @@
               "file": "P5-app-telemetry.json",
               "path": "coverage",
               "values": [
-                "COMPLETE"
+                "COMPLETE",
+                "PARTIAL"
               ]
             },
             {
@@ -883,7 +884,8 @@
               "file": "P5-app-telemetry.json",
               "path": "coverage",
               "values": [
-                "COMPLETE"
+                "COMPLETE",
+                "PARTIAL"
               ]
             },
             {

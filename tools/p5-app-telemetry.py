@@ -49,6 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEXT_EXT = (".js", ".mjs", ".cjs", ".html", ".htm", ".json")
 CHUNK = 1 << 20
 MAX_LOOSE_FILE = 50 << 20
+MAX_CLI_BINARY = 1 << 30  # single-file CLIs (Bun/Rust/Go builds) can exceed the archive cap; they may embed JS, so read them whole
 MAX_WALK_ENTRIES = 200000
 MAX_CACHE_ENTRIES = 100000
 MAX_KEY = 65536
@@ -347,7 +348,7 @@ def scan_asar(ctx, m, tgt, path):
                     return
                 if e.get("unpacked"):
                     up = os.path.join(path + ".unpacked", *ipath.split("/"))
-                    if os.path.islink(up) and not inside(up, path + ".unpacked"):
+                    if not inside(up, path + ".unpacked"):
                         ctx.refused.append(ctx.disp(up))
                         continue
                     if not os.path.isfile(up):
@@ -691,7 +692,8 @@ def read_optouts(ctx, environ):
     cc = {}
     p = os.path.join(ctx.home, ".claude", "settings.json")
     try:
-        data = json.load(open(p, encoding="utf-8"))
+        with open(p, encoding="utf-8") as fh:
+            data = json.load(fh)
         block = data.get("env") if isinstance(data, dict) else None
         if isinstance(block, dict):
             cc = {k: truthy(block[k]) for k in OPTOUT_ENV if k in block}
@@ -702,7 +704,8 @@ def read_optouts(ctx, environ):
     for ud, app in VSCODE_FAMILY.items():
         sp = os.path.join(base, ud, "User", "settings.json")
         try:
-            txt = open(sp, encoding="utf-8", errors="ignore").read(2 << 20)
+            with open(sp, encoding="utf-8", errors="ignore") as fh:
+                txt = fh.read(2 << 20)
         except OSError:
             continue
         m = re.findall(r'"telemetry\.telemetryLevel"\s*:\s*"(\w+)"', txt)
@@ -753,7 +756,7 @@ def build_items(cat, targets, cache_hits, leftovers, optouts, coverage):
                 n = sum(r["entries"] for r in rows)
                 latest = max(r["latest"] for r in rows)
                 where = ", ".join(f"{r['host']}{r['path_class']} ({r['entries']})" for r in rows[:4])
-                parts.append(f"requests to {label(f)} found in {app}'s HTTP cache: {n} entries, latest {latest} ({where})")
+                parts.append(f"requests to {label(f)} found in {app}'s HTTP cache: {n} {'entry' if n == 1 else 'entries'}, latest {latest} ({where})")
             if f in a["files"]:
                 parts.append(f"{label(f)}: file {', '.join(sorted(set(a['files'][f]))[:3])} present in {app}")
         if parts:
@@ -872,11 +875,12 @@ def collect(ctx, cat, environ):
         if t.kind == "cli" and getattr(t, "_file", None):
             f = t._file
             size = os.path.getsize(f)
-            _, cut = scan_file(ctx, m, t, f, os.path.basename(f), ctx.max_archive)
+            cap = max(ctx.max_archive, MAX_CLI_BINARY)
+            _, cut = scan_file(ctx, m, t, f, os.path.basename(f), cap)
             if os.path.basename(f) in m.names:
                 t.hit(m.names[os.path.basename(f)], os.path.basename(f))
-            if cut or size > ctx.max_archive:
-                ctx.truncated.append(f"{t.name}: {t.path} (over {ctx.max_archive >> 20} MB)")
+            if cut or size > cap:
+                ctx.truncated.append(f"{t.name}: {t.path} (over {cap >> 20} MB)")
                 t.status = "partial"
         else:
             scan_dir(ctx, m, t, t.root_dir)
