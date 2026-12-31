@@ -13,7 +13,7 @@ me fix it, using open-source tools and open-weight models.
 
 Follow the Open Defense at Home agent guide, this exact version:
   repository https://github.com/huggingface/open-defense, tag v1.4.5
-  SHA-256 of its MANIFEST.sha256: daaf536bb6d5131cfad66d27509cda88b09f8df58cd9f888acbeb6f428e3da56
+  SHA-256 of its MANIFEST.sha256: 01a917b63ca1b5d34de2d8552e854a44d6c0aadb63a630bdccb6824a03b9b833
 If it is not cloned yet, clone that tag into a working folder
 (git clone --branch v1.4.5 ...). Before you run anything, even tools/setup.sh,
 check that MANIFEST.sha256 has exactly that SHA-256 and that every file it lists

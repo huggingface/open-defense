@@ -68,6 +68,8 @@ EXPECTED_EVIDENCE = [
     # local checks: app/browser updates, reboot, sudo and agents as root
     "P4-apps-updates.json",
     "P6-privileges.json",
+    # AI app telemetry: device-fingerprinting / anti-fraud SDKs and product telemetry (static + HTTP cache URL keys)
+    "P5-app-telemetry.json",
 ]
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "NEEDS-HUMAN"]
@@ -193,13 +195,24 @@ LOCAL_ITEM_ROWS = {
         "Remove NOPASSWD from your sudoers rules (`sudo visudo -f <file>`, keep a root shell open while testing); keep it only for one fixed command an automation needs", "👤"),
     ("P6-privileges.json", "agent_as_root"): ("P6-041", "P6", "durable",
         "Stop the agent and restart it as your normal user (or a dedicated agent user); never run coding agents or model servers as root", "👤 + 🛡️"),
+    ("P5-app-telemetry.json", "fingerprinting_activity"): ("P5-030", "P5", "durable",
+        "Decide whether you accept it; to block it, block the listed hosts by DNS or an outbound firewall, or use the web app in a dedicated browser profile with a tracker blocker (blocking an anti-fraud service may break sign-in)", "👤"),
+    ("P5-app-telemetry.json", "fingerprinting_bundled"): ("P5-031", "P5", "info",
+        "No action needed; to see whether the app contacts these hosts, run it behind the logging egress proxy (tools/egress-proxy.py)", "👤"),
+    ("P5-app-telemetry.json", "product_telemetry"): ("P5-032", "P5", "info",
+        "Optional: turn telemetry off in each app (settings named in the evidence line; recipe ai-telemetry-optout)", "👤 + 🛡️"),
+    ("P5-app-telemetry.json", "telemetry_optout_missing"): ("P5-033", "P5", "info",
+        "Optional: set the listed opt-outs (an app opt-out may not stop an anti-fraud SDK)", "👤 + 🛡️"),
+    ("P5-app-telemetry.json", "ai_app_leftover"): ("P5-034", "P5", "cleanup",
+        "Check the folder, then delete it if you no longer use the app (it can hold chat history and sign-in data)", "👤"),
 }
 
 
 def parse_local_items(ev_dir):
     """Rows for P4-apps-updates.json and P6-privileges.json. Unreadable JSON is invalid evidence, never clean."""
     rows, gaps, invalid = [], [], []
-    for fname, label in (("P4-apps-updates.json", "P4 app/browser updates and reboot"), ("P6-privileges.json", "P6 sudo and agents as root")):
+    for fname, label in (("P4-apps-updates.json", "P4 app/browser updates and reboot"), ("P6-privileges.json", "P6 sudo and agents as root"),
+                         ("P5-app-telemetry.json", "P5 AI app telemetry")):
         raw = read_text(os.path.join(ev_dir, fname))
         if raw is None:
             continue
@@ -232,7 +245,29 @@ def parse_local_items(ev_dir):
                              "Confirm each is a system service you expect (cloud guest agent, OS daemon); stop anything you did not install", "👤", "NEEDS-HUMAN", "info"))
         if nc:
             gaps.append(f"- **{label}:** `NOT-CHECKED` for " + "; ".join(nc) + ".")
+    gaps += telemetry_gaps(ev_dir)
     return rows, gaps, invalid
+
+
+def telemetry_gaps(ev_dir):
+    """Standing limit of the AI app telemetry check, plus what it could not read (counts and app names only)."""
+    raw = read_text(os.path.join(ev_dir, "P5-app-telemetry.json"))
+    if raw is None:
+        return []
+    try:
+        d = json.loads(raw)
+        cov = str(d.get("coverage", "NOT_CHECKED"))
+        cut = len(d.get("truncated") or []) + len(d.get("gaps") or [])
+        refused = len(d.get("refused_symlinks") or [])
+    except (ValueError, AttributeError, TypeError):
+        return []
+    out = ["- **P5 AI app telemetry:** static inspection of known bundles and HTTP cache URL keys only. A local scan cannot prove "
+           "what was sent or kept, and cannot see obfuscated, encrypted or unknown trackers; to see which hosts an app contacts, "
+           "run it behind the logging egress proxy (`tools/egress-proxy.py`)."]
+    if cov != "COMPLETE":
+        out.append(f"- **P5 AI app telemetry coverage:** `{cov}` ({cut} archive(s), folder(s) or cache(s) cut or unreadable, "
+                   f"{refused} symlink(s) pointing outside their app refused; see `P5-app-telemetry.json`).")
+    return out
 
 
 def read_text(path):

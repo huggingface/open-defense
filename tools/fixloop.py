@@ -214,7 +214,8 @@ def row_rules(row, ev_dir):
     fixed = {"P3-001": "ssh_key_no_passphrase", "P2-001": "secret_candidates", "P6-021": "needs_human_answers",
              "P10-021": "backup_answer", "P4-040": "browser_outdated", "P4-041": "browser_stale", "P4-042": "app_outdated",
              "P4-043": "other_outdated", "P4-050": "reboot_required", "P6-040": "sudo_nopasswd", "P6-041": "agent_as_root",
-             "P6-042": "agent_root_review"}
+             "P6-042": "agent_root_review", "P5-030": "fingerprinting_activity", "P5-031": "fingerprinting_bundled",
+             "P5-032": "product_telemetry", "P5-033": "telemetry_optout_missing", "P5-034": "ai_app_leftover"}
     if base in fixed:
         return [fixed[base]], [], ""
     m = re.match(r"^(P\d+-0[12]0)-(CRIT|HIGH|MEDI|NEED)$", base)

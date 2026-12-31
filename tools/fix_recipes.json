@@ -674,6 +674,233 @@
       }
     },
     {
+      "id": "ai-telemetry-optout",
+      "title": "Turn off optional telemetry in AI apps and CLIs",
+      "match": {
+        "rules": [
+          "product_telemetry",
+          "telemetry_optout_missing"
+        ]
+      },
+      "why": "AI apps and CLIs ship product telemetry SDKs (usage analytics, feature flags, crash reports). Most have an opt-out; turning it off sends less about your machine and your use. An app opt-out may not stop an anti-fraud SDK (see ai-fingerprinting-egress-block).",
+      "kind": "mixed",
+      "risk": "low",
+      "actor": "agent after go, then owner",
+      "preconditions": [
+        {
+          "check": "file_exists",
+          "path": "~/.claude/settings.json"
+        },
+        {
+          "check": "not_symlink",
+          "path": "~/.claude/settings.json"
+        },
+        {
+          "check": "json_valid",
+          "path": "~/.claude/settings.json"
+        }
+      ],
+      "apply": {
+        "ops": [
+          {
+            "op": "json_set",
+            "file": "~/.claude/settings.json",
+            "key": "env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+            "value": "1"
+          }
+        ],
+        "human_steps": [
+          "VS Code, Cursor, Windsurf, Antigravity: set \"telemetry.telemetryLevel\": \"off\" in the user settings.json (Settings > search telemetry).",
+          "Shell (for CLIs that honour it): add `export DO_NOT_TRACK=1` to your shell rc file.",
+          "Desktop apps (Claude, ChatGPT, Cursor, LM Studio, Perplexity...): turn off analytics, \"help improve\" and crash-report toggles in each app's privacy settings (not readable by the audit).",
+          "If you do not use Claude Code, skip the automatic part (it needs ~/.claude/settings.json).",
+          "Then run `open-defense fix done {id}`: it closes when every opt-out the audit can read is set; the SDKs stay bundled."
+        ]
+      },
+      "touches": [
+        "~/.claude/settings.json",
+        "VS Code-family settings.json (owner)",
+        "shell rc file (owner)"
+      ],
+      "rollback": {
+        "auto": true,
+        "steps": [
+          "`open-defense fix rollback {id}` restores ~/.claude/settings.json; undo the manual settings by hand."
+        ]
+      },
+      "verify": {
+        "mode": "tool",
+        "tool": "p5-app-telemetry.py",
+        "args": [
+          "--out",
+          "{out}"
+        ],
+        "out": "P5-app-telemetry.json",
+        "describe": "re-run p5-app-telemetry.py (local reads only)",
+        "predicate": {
+          "op": "all",
+          "of": [
+            {
+              "op": "json_path_in",
+              "file": "P5-app-telemetry.json",
+              "path": "coverage",
+              "values": [
+                "COMPLETE"
+              ]
+            },
+            {
+              "op": "items_status",
+              "file": "P5-app-telemetry.json",
+              "checks": [
+                "telemetry_optouts"
+              ],
+              "ok": [
+                "ok"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ai-fingerprinting-egress-block",
+      "title": "Block the device-fingerprinting hosts an AI app contacts, or use the web app in a separate browser profile",
+      "match": {
+        "rules": [
+          "fingerprinting_activity"
+        ]
+      },
+      "why": "The app's own HTTP cache, or a known file in the app, shows that a device-fingerprinting or anti-fraud service was used (requests were sent). These services collect device signals to detect fraud and abuse. Whether you accept that is your decision; the check cannot tell what was sent or kept.",
+      "kind": "human",
+      "risk": "medium",
+      "actor": "owner",
+      "preconditions": [
+        {
+          "check": "human",
+          "text": "Blocking an anti-fraud service may break sign-in or get the account challenged: keep a way to undo the block."
+        }
+      ],
+      "apply": {
+        "human_steps": [
+          "Choose one: (a) DNS block of the hosts named in the evidence line (NextDNS deny list, Pi-hole, or `0.0.0.0 <host>` lines in /etc/hosts); (b) an outbound firewall rule for the app (LuLu or Little Snitch on macOS, OpenSnitch on Linux); (c) stop using the desktop app and use the web app in a dedicated browser profile with a tracker blocker.",
+          "Quit the app, delete its HTTP cache folder (the `Cache/Cache_Data` folder named in P5-app-telemetry.json), then use the app normally for a day so a request that still goes through shows up again.",
+          "If a known file (such as umber-finch.bin) was found, update the app: the evidence names the version the public analysis covers.",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": [
+        "DNS filter, /etc/hosts or outbound firewall rules (owner)",
+        "the app's HTTP cache folder"
+      ],
+      "rollback": {
+        "auto": false,
+        "steps": [
+          "Remove the DNS or firewall rule you added; the app rebuilds its cache by itself."
+        ]
+      },
+      "verify": {
+        "mode": "tool",
+        "tool": "p5-app-telemetry.py",
+        "args": [
+          "--out",
+          "{out}"
+        ],
+        "out": "P5-app-telemetry.json",
+        "describe": "re-run p5-app-telemetry.py: closes when no fingerprinting file or cached request is found and the scan was complete",
+        "predicate": {
+          "op": "all",
+          "of": [
+            {
+              "op": "json_path_in",
+              "file": "P5-app-telemetry.json",
+              "path": "coverage",
+              "values": [
+                "COMPLETE"
+              ]
+            },
+            {
+              "op": "items_status",
+              "file": "P5-app-telemetry.json",
+              "checks": [
+                "fingerprinting_activity"
+              ],
+              "ok": [
+                "ok"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ai-app-leftovers",
+      "title": "Remove data left behind by an uninstalled AI app",
+      "match": {
+        "rules": [
+          "ai_app_leftover"
+        ]
+      },
+      "why": "Uninstalling a desktop app leaves its user-data folder: chat history, caches and sign-in data stay on disk, readable by anything running as you.",
+      "kind": "human",
+      "risk": "low",
+      "actor": "owner",
+      "preconditions": [
+        {
+          "check": "human",
+          "text": "Make sure you no longer use the app (an install outside /Applications, /opt or ~/.local/opt is not seen by the audit)."
+        }
+      ],
+      "apply": {
+        "human_steps": [
+          "Look inside the folder named in the evidence line and keep anything you need.",
+          "Delete it (macOS: drag it to the Trash and empty it; Linux: `rm -r <folder>`).",
+          "Then run `open-defense fix done {id}`."
+        ]
+      },
+      "touches": [
+        "the leftover user-data folder"
+      ],
+      "rollback": {
+        "auto": false,
+        "steps": [
+          "Restore it from your backup or the Trash if you deleted something you needed."
+        ]
+      },
+      "verify": {
+        "mode": "tool",
+        "tool": "p5-app-telemetry.py",
+        "args": [
+          "--out",
+          "{out}"
+        ],
+        "out": "P5-app-telemetry.json",
+        "describe": "re-run p5-app-telemetry.py (local reads only)",
+        "predicate": {
+          "op": "all",
+          "of": [
+            {
+              "op": "json_path_in",
+              "file": "P5-app-telemetry.json",
+              "path": "coverage",
+              "values": [
+                "COMPLETE"
+              ]
+            },
+            {
+              "op": "items_status",
+              "file": "P5-app-telemetry.json",
+              "checks": [
+                "leftovers"
+              ],
+              "ok": [
+                "ok"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "upnp-disable",
       "title": "Turn off UPnP on the router and remove the port mapping",
       "match": {"rules": ["T4-UPNP-EXPOSED", "T4-UPNP-EXPOSED-SENSITIVE"]},

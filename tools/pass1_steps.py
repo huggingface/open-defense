@@ -75,6 +75,7 @@ FIXED_STEPS = {
         '"$JQ" -r ".[] | select(.name | test(\\"' + PROC_NAME_RE + '\\"; \\"i\\")) | \\"PROC pid=\\(.pid) uid=\\(.uid) name=\\(.name)\\(if ((.path // \\"\\") | test(\\"' + SYS_PATH_RE + '\\")) then \\" sys=1\\" else \\"\\" end)\\"" ./audit/raw/P1-processes.json > ./audit/evidence/P5-procs.txt && '
         'python3 -B ./tools/p5-mcp-egress.py --projects-file ./audit/projects.txt --out ./audit/raw/P5-mcp-egress.json && ' + GL + ' dir ./audit/raw/P5-mcp-egress.json --redact --report-format json --report-path ./audit/raw/P5-mcp-prescreen.json >/dev/null 2>&1 && cp ./audit/raw/P5-mcp-egress.json ./audit/evidence/P5-mcp-egress.json && '
         'python3 -B ./tools/p5-git-reach.py --projects-file ./audit/projects.txt --out ./audit/evidence/P5-git-reach.json >/dev/null && '
+        'python3 -B ./tools/p5-app-telemetry.py --out ./audit/evidence/P5-app-telemetry.json >/dev/null && '
         'echo "P5_DONE"'
     ),
     "P6": (

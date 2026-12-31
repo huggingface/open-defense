@@ -29,6 +29,7 @@ Read only `audit/REPORT.md` and `audit/evidence/`. Never open `audit/raw/`: it h
 - Never print, paste or upload a secret value. Cite only file path, rule and the `hmac:` fingerprint.
 - Start with coverage. For every area that is not COMPLETE, say in plain words what was not checked and why (for example: needs root, needs the router admin page, an ACTIVE test needs their go). Never say "secure" or "clean": COMPLETE means the check looked, not that the area is safe.
 - For NEEDS_HUMAN items, ask the user the exact question (2FA per account, restore drill, backup delete protection) and record answers in `audit/evidence/P3-human-checklist.json` or `audit/evidence/P10-recovery.json`, then re-run the audit.
+- AI app telemetry rows (`P5-030` to `P5-034`): use the report's own words. A bundled marker is "bundled (static match; network activity not proven)"; a cache or file match says requests were sent or a known file is present, not what was sent or kept. Name the vendor and domain, add no judgement.
 - Then the Top 5 fixes, each with its time and who acts.
 
 ## 4. Fixes (Pass 2): the closure loop
