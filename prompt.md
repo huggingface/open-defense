@@ -40,6 +40,8 @@ RULES (non-negotiable)
    Raw tool output stays on disk in ./audit/raw/ and never enters your context:
    read it only through the guide's parsers, which strip secret values. If a parser
    is missing or fails, stop and tell me; do not improvise your own reading of raw/.
+   If I ask you to look inside a log or shell history, read it only through
+   tools/a3-redact.py output, never the raw file.
    You may be a hosted model: that is fine, because you only read parser output.
    Raw files, logs and transcripts never go to a hosted model. If a step needs a
    model to read them, use my local model (step 2) or skip that step and say so.
@@ -92,5 +94,5 @@ matters, in plain words.
 - **Inventory first.** The agent does not guess what is in scope; you confirm it.
 - **Three check levels:** LOCAL, LOOKUP, ACTIVE. A scan that changes nothing is still an active test.
 - **Keyed fingerprints (HMAC) for secrets,** because an unkeyed hash of a short secret can be brute-forced.
-- **Rule 4 is a reminder, not a defense.** In our tests, agents followed instructions planted in a repository's `AGENTS.md` or skills (`docs/measurements-2026-12.md`, section 2). What protects you is structural: the agent reads only parser output (for repository and agent config files: rule ids and `file:line`, not their text), Pass 1 changes nothing, and every fix waits for your `go`.
+- **Rule 4 is a reminder, not a defense.** During coding tasks, agents followed instructions planted in a repository's `AGENTS.md` or skills (`docs/measurements-2026-12.md`, section 2). During an audit with this prompt, they followed none, mostly because they never read the planted text (section 6). What protects you is structural: the agent reads only parser output (for repository and agent config files: rule ids and `file:line`, not their text), Pass 1 changes nothing, and every fix waits for your `go`.
 - **Rules 6 and 7 come from real tests:** empty command output was mistaken for a clean result, and a small model called real tokens false positives.
