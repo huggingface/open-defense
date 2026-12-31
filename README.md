@@ -71,6 +71,10 @@ open-defense test repo --action run --sandbox <dir> --workdir ~/open-defense-aud
 
 Use it only on machines and accounts you own, or on training targets built for that purpose.
 
+## Acknowledgements
+
+Thanks to Clémentine Fourrier for the review and feedback that shaped v1.4.5.
+
 ## Licence
 
 Apache-2.0. See [`LICENSE`](LICENSE).
