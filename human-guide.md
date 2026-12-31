@@ -52,7 +52,7 @@ Public incidents from 2026:
 You can run the workflow directly from the command line (no model required for Pass 1), or paste `prompt.md` into your coding agent so it drives the same steps and explains the results. Only run it on machines and accounts you own.
 
 ```bash
-uvx --from git+https://github.com/huggingface/open-defense@v1.4.5 open-defense audit --workdir ~/open-defense-audit
+uvx --from git+https://github.com/huggingface/open-defense@v1.4.6 open-defense audit --workdir ~/open-defense-audit
 ```
 
 1. 🛡️ **Pass 1, read-only (`open-defense audit`).** Installs five SHA-256-pinned open-source tools (Gitleaks, OSV-Scanner, Semgrep, osquery, jq) into your private workdir, checks ten areas without changing anything on your machine, and writes `./audit/REPORT.md`. The report opens with a **coverage table** showing what was *not* checked, followed by the five most urgent fixes (each under 15 minutes).

@@ -12,10 +12,10 @@ personal setup (my machines, my accounts, my AI agents, my network, my code) and
 me fix it, using open-source tools and open-weight models.
 
 Follow the Open Defense at Home agent guide, this exact version:
-  repository https://github.com/huggingface/open-defense, tag v1.4.5
-  SHA-256 of its MANIFEST.sha256: 01a917b63ca1b5d34de2d8552e854a44d6c0aadb63a630bdccb6824a03b9b833
+  repository https://github.com/huggingface/open-defense, tag v1.4.6
+  SHA-256 of its MANIFEST.sha256: a8dff0ae14f4190631cfbe0d62b60e3653f4e9e37a9ae6cec7cc5a52998b4950
 If it is not cloned yet, clone that tag into a working folder
-(git clone --branch v1.4.5 ...). Before you run anything, even tools/setup.sh,
+(git clone --branch v1.4.6 ...). Before you run anything, even tools/setup.sh,
 check that MANIFEST.sha256 has exactly that SHA-256 and that every file it lists
 matches (sha256sum -c MANIFEST.sha256, or shasum -a 256 -c on macOS). If anything
 differs, stop and run nothing from it. Then read agent-guide.md fully, starting
