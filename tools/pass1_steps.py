@@ -25,6 +25,10 @@ NETSTAT_DARWIN = (
     'fi; true'
 )
 GL = '"$GITLEAKS" --no-banner --no-color'
+# Step 5.4 process names (same list as AI_AGENT_RE / AGENTISH_RE in tools/p6-privileges.py, kept in sync by a test).
+PROC_NAME_RE = "claude|codex|opencode|gemini|agy|antigravity|agent|mcp|ollama|vllm|llama|chrom|brave|headless_shell|aider|goose|copilot|interpreter"
+# Binaries of the OS itself (macOS system services, /usr/sbin daemons): marked sys=1, never listed for review.
+SYS_PATH_RE = "^/(System|usr/libexec|usr/sbin|sbin|Library/Apple)/"
 
 FIXED_STEPS = {
     "0": (
@@ -34,7 +38,7 @@ FIXED_STEPS = {
     ),
     "P1": (
         '"$OSQUERYI" --json "SELECT name, version, platform, arch FROM os_version;" > ./audit/raw/P1-os.json && '
-        '"$OSQUERYI" --json "SELECT pid, name, uid FROM processes;" > ./audit/raw/P1-processes.json && '
+        '"$OSQUERYI" --json "SELECT pid, name, uid, path FROM processes;" > ./audit/raw/P1-processes.json && '
         '"$OSQUERYI" --json "SELECT pid, address, port, protocol FROM listening_ports;" > ./audit/raw/P1-listeners.json && '
         '"$JQ" -r ".[] | \\"OS: \\(.name) \\(.version) (\\(.platform)/\\(.arch))\\"" ./audit/raw/P1-os.json > ./audit/evidence/P1-host.txt && '
         '"$JQ" -r ".[] | \\"LISTEN pid=\\(.pid) proto=\\(.protocol) addr=\\(.address):\\(.port)\\"" ./audit/raw/P1-listeners.json >> ./audit/evidence/P1-host.txt && '
@@ -60,6 +64,7 @@ FIXED_STEPS = {
         'if [ -d "$OSV_DB" ]; then i=0; while read -r proj; do [ -d "$proj" ] || continue; i=$((i+1)); "$OSV_SCANNER" scan source --offline --format json --recursive "$proj" > "./audit/raw/P4-osv-${i}.raw.json" 2> "./audit/raw/P4-osv-${i}.err"; rc=$?; [ "$rc" -eq 127 ] && echo "{\\"status\\":\\"not_checked\\",\\"reason\\":\\"missing_ecosystem_db:$proj\\"}" > "./audit/raw/P4-osv-${i}.raw.json"; [ "$rc" -eq 128 ] && echo "{\\"status\\":\\"not_checked\\",\\"reason\\":\\"no_lockfile:$proj\\"}" > "./audit/raw/P4-osv-${i}.raw.json"; done < ./audit/projects.txt; fi; '
         'python3 -B ./tools/p4-supply-chain.py --projects-file ./audit/projects.txt --out ./audit/evidence/P4-supply-chain.json >/dev/null && '
         'python3 -B ./tools/p4-agent-configs.py --projects-file ./audit/projects.txt --out ./audit/evidence/P4-agent-configs.json >/dev/null && '
+        'python3 -B ./tools/p4-apps-updates.py --updates-file ./audit/evidence/P4-updates.txt --out ./audit/evidence/P4-apps-updates.json >/dev/null && '
         'python3 ./tools/p4-parse.py > ./audit/evidence/P4-vulns-summary.tsv && echo "P4_DONE rows=$(wc -l < ./audit/evidence/P4-vulns-summary.tsv)"'
     ),
     "P5": (
@@ -67,7 +72,7 @@ FIXED_STEPS = {
         'python3 ./tools/p5-parse.py > ./audit/raw/P5-configs.txt && '
         '' + GL + ' dir ./audit/raw/P5-configs.txt --redact --report-format json --report-path ./audit/raw/P5-prescreen.json && '
         'cp ./audit/raw/P5-configs.txt ./audit/evidence/P5-configs.txt && '
-        '"$JQ" -r ".[] | select(.name | test(\\"claude|codex|opencode|gemini|agy|agent|mcp|ollama|vllm|chrome\\"; \\"i\\")) | \\"PROC pid=\\(.pid) uid=\\(.uid) name=\\(.name)\\"" ./audit/raw/P1-processes.json > ./audit/evidence/P5-procs.txt && '
+        '"$JQ" -r ".[] | select(.name | test(\\"' + PROC_NAME_RE + '\\"; \\"i\\")) | \\"PROC pid=\\(.pid) uid=\\(.uid) name=\\(.name)\\(if ((.path // \\"\\") | test(\\"' + SYS_PATH_RE + '\\")) then \\" sys=1\\" else \\"\\" end)\\"" ./audit/raw/P1-processes.json > ./audit/evidence/P5-procs.txt && '
         'python3 -B ./tools/p5-mcp-egress.py --projects-file ./audit/projects.txt --out ./audit/raw/P5-mcp-egress.json && ' + GL + ' dir ./audit/raw/P5-mcp-egress.json --redact --report-format json --report-path ./audit/raw/P5-mcp-prescreen.json >/dev/null 2>&1 && cp ./audit/raw/P5-mcp-egress.json ./audit/evidence/P5-mcp-egress.json && '
         'python3 -B ./tools/p5-git-reach.py --projects-file ./audit/projects.txt --out ./audit/evidence/P5-git-reach.json >/dev/null && '
         'echo "P5_DONE"'
@@ -79,6 +84,7 @@ FIXED_STEPS = {
         'python3 -B ./tools/p5-mcp-egress.py --projects-file ./audit/projects.txt --firewall-file ./audit/evidence/P6-firewall.txt --out ./audit/raw/P5-mcp-egress.json && ' + GL + ' dir ./audit/raw/P5-mcp-egress.json --redact --report-format json --report-path ./audit/raw/P5-mcp-prescreen.json >/dev/null 2>&1 && cp ./audit/raw/P5-mcp-egress.json ./audit/evidence/P5-mcp-egress.json && '
         'python3 -B ./tools/p6-docker-logs.py --live-docker --out ./audit/evidence/P6-docker-logs.json >/dev/null && '
         'python3 -B ./tools/p6-device-loss.py --out ./audit/evidence/P6-device-loss.json >/dev/null && '
+        'python3 -B ./tools/p6-privileges.py --procs ./audit/evidence/P5-procs.txt --out ./audit/evidence/P6-privileges.json >/dev/null && '
         'echo "P6_DONE"'
     ),
     "P7": (

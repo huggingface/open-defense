@@ -3,7 +3,7 @@
 
 Ledger ./audit/findings.jsonl: append-only events {ts, id, action, by, result, data}. The current
 state (./audit/findings-state.json) is derived by replaying the events and can be rebuilt at any time.
-Findings come from REPORT.md rows (tools/build-report.py) and from T1-reach.json. Recipes live in
+Findings come from REPORT.md rows (tools/build-report.py), T1-reach.json and T4-home.json. Recipes live in
 tools/fix_recipes.json. Nothing here prints file contents: only ids, rules, paths, counts, verdicts.
 
 Safety rules enforced in code:
@@ -133,8 +133,8 @@ def load_recipes(path=None):
         if r["kind"] in ("human", "mixed") and not r["apply"].get("human_steps"):
             raise ValueError(f"recipe {r['id']}: kind {r['kind']} needs apply.human_steps")
         v = r["verify"]
-        if v.get("mode") not in ("tool", "step", "t1") or "predicate" not in v:
-            raise ValueError(f"recipe {r['id']}: verify needs mode tool|step|t1 and a predicate")
+        if v.get("mode") not in ("tool", "step", "t1", "t4") or "predicate" not in v:
+            raise ValueError(f"recipe {r['id']}: verify needs mode tool|step|t1|t4 and a predicate")
         if r["id"] in seen:
             raise ValueError(f"duplicate recipe {r['id']}")
         seen.add(r["id"])
@@ -212,7 +212,9 @@ def row_rules(row, ev_dir):
             rules.append("mcp_unpinned")
         return rules or ["p5_config"], [], ""
     fixed = {"P3-001": "ssh_key_no_passphrase", "P2-001": "secret_candidates", "P6-021": "needs_human_answers",
-             "P10-021": "backup_answer"}
+             "P10-021": "backup_answer", "P4-040": "browser_outdated", "P4-041": "browser_stale", "P4-042": "app_outdated",
+             "P4-043": "other_outdated", "P4-050": "reboot_required", "P6-040": "sudo_nopasswd", "P6-041": "agent_as_root",
+             "P6-042": "agent_root_review"}
     if base in fixed:
         return [fixed[base]], [], ""
     m = re.match(r"^(P\d+-0[12]0)-(CRIT|HIGH|MEDI|NEED)$", base)
@@ -318,6 +320,46 @@ def t1_findings(t1, reg, areas):
     return out
 
 
+# --------------------------------------------------------------------------- import: T4-home.json
+
+def load_t4(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        data = json.load(f)
+    if data.get("check") != "T4-home-network" or not isinstance(data.get("findings"), list) or not isinstance(data.get("sections"), dict):
+        raise ValueError("not a T4-home-network result")
+    return data
+
+
+def t4_findings(t4, reg, areas):
+    out = []
+    for f in t4["findings"]:
+        rule, sec = f.get("rule"), f.get("section")
+        if not rule or not sec:
+            continue
+        target, port = f.get("target") or "-", f.get("port")
+        sev = f.get("severity", "UNKNOWN")
+        out.append({"key": f"t4|{rule}|{target}|{port}", "row": f"{rule}:{target}:{port}", "source": "t4", "rule": rule, "rules": [rule],
+                    "severity": sev if sev in SEV_RANK else "UNKNOWN", "area": areas.get("T4-home.json", "5"),
+                    "evidence": "audit/evidence/T4-home.json", "status": "OPEN" if SEV_RANK.get(sev, 9) <= SEV_RANK["LOW"] else "INFO",
+                    "recipe": reg["by_rule"].get(rule), "files": [], "port": port, "target": target, "section": sec,
+                    "t4_generated": (t4["sections"].get(sec) or {}).get("generated", ""), "detail": str(f.get("detail", ""))[:200]})
+    return out
+
+
+def t4_section_fresh(t4, f):
+    """(ok, why): the section that found f ran again after the import, and completed."""
+    sec = (t4.get("sections") or {}).get(f.get("section")) or {}
+    checked = sec.get("checked")
+    if not checked and f.get("section") == "external":  # an IPv4-only hotspot still verifies the IPv4 target
+        fam = "v6" if ":" in str(f.get("target") or "") else "v4"
+        checked = sec.get(fam + "_checked") is True
+    if not checked:
+        return False, f"T4 section {f.get('section')} not checked in the fresh run"
+    if not sec.get("generated") or sec["generated"] <= f.get("t4_generated", ""):
+        return False, f"T4 section {f.get('section')} ({sec.get('generated')}) is not newer than the run that found this ({f.get('t4_generated')})"
+    return True, "T4 " + f.get("section", "") + " generated " + sec["generated"]
+
+
 # --------------------------------------------------------------------------- ledger
 
 class Ledger:
@@ -408,7 +450,7 @@ def order(findings):
     return sorted(findings, key=lambda f: (SEV_RANK.get(f.get("severity"), 9), STATUS_RANK.get(f.get("status"), 9), f["id"]))
 
 
-def do_import(audit_dir, reg, report=True, t1_path=None, map_path=None, by="cli"):
+def do_import(audit_dir, reg, report=True, t1_path=None, map_path=None, by="cli", t4_path=None):
     """Idempotent: new findings are added, unchanged ones untouched, vanished ones closed only on valid fresh evidence."""
     led = Ledger(audit_dir)
     findings, _ = led.state()
@@ -430,6 +472,16 @@ def do_import(audit_dir, reg, report=True, t1_path=None, map_path=None, by="cli"
             raise FixError(f"T1 evidence {t1_path} unreadable ({e.__class__.__name__}): nothing imported from it")
         fresh += t1_findings(t1, reg, areas)
         sources.append(("t1", t1.get("generated", "")))
+    t4_default = os.path.join(audit_dir, "evidence", "T4-home.json")
+    t4_path = t4_path or (t4_default if os.path.isfile(t4_default) else None)
+    t4 = None
+    if t4_path:
+        try:
+            t4 = load_t4(t4_path)
+        except (OSError, ValueError) as e:
+            raise FixError(f"T4 evidence {t4_path} unreadable ({e.__class__.__name__}): nothing imported from it")
+        fresh += t4_findings(t4, reg, areas)
+        sources.append(("t4", t4.get("generated", "")))
     counts = {"new": 0, "updated": 0, "reopened": 0, "closed": 0, "unchanged": 0, "kept_open_no_evidence": 0}
     used_ids = set(findings)
     fresh_keys = set()
@@ -448,9 +500,10 @@ def do_import(audit_dir, reg, report=True, t1_path=None, map_path=None, by="cli"
             counts["new"] += 1
             continue
         fid = old["id"]
-        changed = {k: v for k, v in nf.items() if k not in ("row", "status", "t1_generated") and old.get(k) != v}
-        if nf.get("t1_generated") and nf["t1_generated"] != old.get("t1_generated"):
-            changed["t1_generated"] = nf["t1_generated"]
+        changed = {k: v for k, v in nf.items() if k not in ("row", "status", "t1_generated", "t4_generated") and old.get(k) != v}
+        for k in ("t1_generated", "t4_generated"):
+            if nf.get(k) and nf[k] != old.get(k):
+                changed[k] = nf[k]
         if old.get("status") == "CLOSED" and nf["status"] == "OPEN":
             led.append(fid, "reopen", by, f"present again in fresh {nf['source']} evidence", {"status": "OPEN", **changed})
             counts["reopened"] += 1
@@ -463,7 +516,7 @@ def do_import(audit_dir, reg, report=True, t1_path=None, map_path=None, by="cli"
     for f in findings.values():
         if f.get("source") not in srcs or f.get("key") in fresh_keys or f.get("status") in ("CLOSED", "INFO"):
             continue
-        ok, why = absence_is_evidence(f, audit_dir, t1)
+        ok, why = absence_is_evidence(f, audit_dir, t1, t4)
         if ok:
             led.append(f["id"], "close", by, f"absent from fresh {f['source']} evidence ({why})", {"status": "CLOSED", "evidence_sha256": why})
             counts["closed"] += 1
@@ -473,8 +526,12 @@ def do_import(audit_dir, reg, report=True, t1_path=None, map_path=None, by="cli"
     return counts
 
 
-def absence_is_evidence(f, audit_dir, t1):
+def absence_is_evidence(f, audit_dir, t1, t4=None):
     """A finding missing from a fresh import closes only if the evidence it came from is present and parses."""
+    if f.get("source") == "t4":
+        if t4 is None:
+            return False, "no fresh T4 evidence"
+        return t4_section_fresh(t4, f)
     if f.get("source") == "t1":
         if t1 is None:
             return False, "no fresh T1 evidence"
@@ -672,6 +729,10 @@ def describe_predicate(p, f):
     if op == "t1_port_closed":
         ports = [f["port"]] if f.get("port") is not None else f.get("ports") or []
         return f"fresh T1-reach.json (newer than the import) tested port(s) {ports} and none is in {p['open_rules']}"
+    if op == "t4_rule_absent":
+        rules = [f.get("rule")] if p.get("same_rule") and f.get("rule") in p["rules"] else p["rules"]
+        return (f"fresh T4-home.json whose {f.get('section')} section ran after the import shows no {', '.join(rules)} "
+                f"for {f.get('target')} port {f.get('port')}")
     if op == "revoke_list_valid":
         return "./audit/revoke-list.json passes d3-contain's validator (non-empty, required fields, no token value)"
     return op
@@ -907,7 +968,7 @@ def _walk_dicts(node):
             yield from _walk_dicts(v)
 
 
-def eval_predicate(p, ev_dir, f, ctx, t1=None):
+def eval_predicate(p, ev_dir, f, ctx, t1=None, t4=None):
     """Return (bool, note). Raises on missing/unparseable evidence (caller turns that into NOT_VERIFIED)."""
     op = p["op"]
 
@@ -920,7 +981,7 @@ def eval_predicate(p, ev_dir, f, ctx, t1=None):
     if op == "all":
         notes = []
         for sub in p["of"]:
-            ok, note = eval_predicate(sub, ev_dir, f, ctx, t1)
+            ok, note = eval_predicate(sub, ev_dir, f, ctx, t1, t4)
             notes.append(note)
             if not ok:
                 return False, note
@@ -1013,6 +1074,12 @@ def eval_predicate(p, ev_dir, f, ctx, t1=None):
             raise ValueError(f"port(s) {[pt for pt in ports if pt not in tested]} not tested in the fresh T1 run")
         still = sorted({x.get("port") for x in t1["findings"] if x.get("rule") in p["open_rules"] and x.get("port") in ports})
         return not still, (f"still reachable: {still}" if still else f"port(s) {ports} closed or protected")
+    if op == "t4_rule_absent":
+        if t4 is None:
+            raise ValueError("no T4 evidence")
+        rules = [f.get("rule")] if p.get("same_rule") and f.get("rule") in p["rules"] else p["rules"]
+        still = [x for x in t4["findings"] if x.get("rule") in rules and x.get("target") == f.get("target") and x.get("port") == f.get("port")]
+        return not still, (f"still present: {len(still)}" if still else f"{f.get('target')} port {f.get('port')} gone")
     if op == "revoke_list_valid":
         d3 = load_module("od_d3_fix", os.path.join(ctx["tools_dir"], "d3-contain.py"))
         data = _read_json(os.path.join(ctx["audit"], "revoke-list.json"))
@@ -1046,8 +1113,18 @@ def run_verify(f, rec, ctx, evidence=None, timeout=3600):
     mkdir_private(vdir)
     rel = os.path.relpath(vdir, ctx["workdir"])
     try:
-        t1 = None
-        if v["mode"] == "t1":
+        t1 = t4 = None
+        if v["mode"] == "t4":
+            src = evidence or os.path.join(ctx["audit"], "evidence", "T4-home.json")
+            if not os.path.isfile(src):
+                return "NOT_VERIFIED", "no fresh T4-home.json: re-run `open-defense test home --go` and pass --evidence", rel
+            t4 = load_t4(src)
+            ok, why = t4_section_fresh(t4, f)
+            if not ok:
+                return "NOT_VERIFIED", why, rel
+            write_atomic(os.path.join(vdir, "T4-home.json"), json.dumps(t4, indent=2).encode(), 0o600)
+            ev_dir = vdir
+        elif v["mode"] == "t1":
             src = evidence or os.path.join(ctx["audit"], "evidence", "T1-reach.json")
             if not os.path.isfile(src):
                 return "NOT_VERIFIED", "no fresh T1-reach.json: re-run T1.2 and pass --evidence", rel
@@ -1076,7 +1153,7 @@ def run_verify(f, rec, ctx, evidence=None, timeout=3600):
                 return "NOT_VERIFIED", f"{v['tool']} exited {rc}", rel
         else:  # step
             ev_dir = run_steps_isolated(v["steps"], ctx, vdir, timeout)
-        ok, note = eval_predicate(v["predicate"], ev_dir, f, ctx, t1)
+        ok, note = eval_predicate(v["predicate"], ev_dir, f, ctx, t1, t4)
         return ("CLOSED" if ok else "STILL_OPEN"), note, rel
     except FixError as e:
         return "NOT_VERIFIED", str(e), rel

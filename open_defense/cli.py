@@ -4,7 +4,7 @@
   open-defense coverage [--workdir DIR]                  print what was actually checked
   open-defense fix list|show|apply|done|verify|rollback|accept|ack-gap|status|import
                                                          closure loop: one finding at a time, `go <ID>`, re-test
-  open-defense test neighbour|repo|app                   ACTIVE self-tests (T1-T3), each requires explicit --go
+  open-defense test neighbour|repo|app|home              ACTIVE self-tests (T1-T4), each requires explicit --go
   open-defense watch install|status|remove|run           periodic D1/D2 drift watch (systemd/launchd)
 
 Never prints secret values: steps write raw output under DIR/audit/raw/ (0700) and the
@@ -335,7 +335,8 @@ def cmd_fix(args):
     rc = 0
     try:
         if sub == "import":
-            out = fl.do_import(ctx["audit"], reg, report=not args.no_report, t1_path=args.t1, map_path=ctx["map_path"])
+            out = fl.do_import(ctx["audit"], reg, report=not args.no_report, t1_path=args.t1, map_path=ctx["map_path"],
+                               t4_path=args.t4)
         elif sub == "list":
             out = fl.cmd_list(ctx, reg)
         elif sub == "show":
@@ -437,6 +438,17 @@ def cmd_test(args):
                 )
             else:
                 out = tr.cmd_repo_setup(ctx, go=args.go, repo_template=args.repo)
+        elif sub == "home":
+            out = tr.cmd_home(
+                ctx,
+                cidr=args.cidr,
+                with_nvd=args.with_nvd,
+                with_nuclei=args.with_nuclei,
+                check_default_creds=args.check_default_creds,
+                record_public_ip=args.record_public_ip,
+                external=args.external,
+                go=args.go,
+            )
         elif sub == "app":
             if args.action == "record":
                 out = tr.cmd_app_record(
@@ -467,6 +479,13 @@ def cmd_test(args):
     print("  ".join(f"{k}={v}" for k, v in out.items() if not isinstance(v, (list, dict))))
     if isinstance(out.get("by_severity"), dict) and out["by_severity"]:
         print("  findings: " + ", ".join(f"{k}={v}" for k, v in sorted(out["by_severity"].items())))
+    for x in out.get("warnings") or []:
+        print(f"  warning: {x}")
+    if out.get("status") == "DRY_RUN":
+        for c in out.get("commands") or []:
+            print("  would run: " + (" ".join(c) if isinstance(c, list) else str(c)))
+        for u in out.get("lookups") or []:
+            print(f"  would look up: {u}")
     for x in out.get("next") or []:
         print(f"  next: {x}")
     return 0
@@ -551,9 +570,10 @@ def build_parser():
         p.add_argument("--by", default="agent", help="who acts (recorded in the ledger history)")
         p.add_argument("--timeout", type=int, default=3600, help="seconds per verification step")
         return p
-    p = common(fsub.add_parser("import", help="(re)import findings from REPORT.md and T1-reach.json into ./audit/findings.jsonl"))
+    p = common(fsub.add_parser("import", help="(re)import findings from REPORT.md, T1-reach.json and T4-home.json into ./audit/findings.jsonl"))
     p.add_argument("--t1", default="", help="T1-reach.json (or a log holding one) from a neighbour device")
-    p.add_argument("--no-report", action="store_true", help="import only the T1 file")
+    p.add_argument("--t4", default="", help="T4-home.json from `open-defense test home` (default: audit/evidence/T4-home.json)")
+    p.add_argument("--no-report", action="store_true", help="import only the T1/T4 files")
     common(fsub.add_parser("list", help="findings ordered by severity with status, recipe, kind and risk"))
     p = common(fsub.add_parser("show", help="the exact plan for one finding: steps, diff, rollback, verify"))
     p.add_argument("id")
@@ -583,7 +603,7 @@ def build_parser():
     common(fsub.add_parser("status", help="closure verdict: CRITICAL/HIGH open, accepted, closed, coverage gaps"))
     fx.set_defaults(func=cmd_fix)
 
-    tx = sub.add_parser("test", help="ACTIVE self-tests (T1 neighbour, T2 booby-trapped repo, T3 isolated app copy); each needs --go")
+    tx = sub.add_parser("test", help="ACTIVE self-tests (T1 neighbour, T2 booby-trapped repo, T3 isolated app copy, T4 home network); each needs --go")
     tsub = tx.add_subparsers(dest="test_cmd", required=True)
 
     def tcommon(p):
@@ -631,6 +651,16 @@ def build_parser():
     tap.add_argument("--expect", default="", help="admin-action marker the PoC output must show (besides the decoy marker)")
     tap.add_argument("--poc-timeout", type=int, default=60, help="seconds for the PoC replay (default 60)")
     tap.add_argument("--go", action="store_true", help="create the isolated T3 workspace with synthetic decoys")
+    th = tcommon(tsub.add_parser("home", help="T4: home LAN devices (nmap + CISA KEV), router UPnP mappings, external scan of your recorded home IP"))
+    th.add_argument("--cidr", default="", help="LAN to scan (RFC1918, /22 or smaller; default: this machine's LAN subnet)")
+    th.add_argument("--with-nvd", action="store_true", help="also query NVD for exact versioned CPEs (LOOKUP, 1 request / 6 s)")
+    th.add_argument("--with-nuclei", action="store_true", help="also run nuclei read-only templates (panel, login, exposure, misconfig, tech)")
+    th.add_argument("--check-default-creds", action="store_true",
+                    help="also try default logins on the panels found (needs --with-nuclei; can lock accounts after 3-5 tries)")
+    th.add_argument("--record-public-ip", action="store_true", help="at home: record this network's public IP(s) for --external")
+    th.add_argument("--external", action="store_true", help="from another network (phone hotspot): scan the recorded home IP(s)")
+    th.add_argument("--go", action="store_true", help="confirm you own this network and its devices, and send traffic")
+    th.set_defaults(timeout=1800)
     tx.set_defaults(func=cmd_test)
 
     wx = sub.add_parser("watch", help="periodic D1 drift watch and D2 personal canaries (systemd user timer / macOS launchd)")

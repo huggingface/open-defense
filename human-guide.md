@@ -52,13 +52,13 @@ Public incidents from 2026:
 You can run the workflow directly from the command line (no model required for Pass 1), or paste `prompt.md` into your coding agent so it drives the same steps and explains the results. Only run it on machines and accounts you own.
 
 ```bash
-uvx --from git+https://github.com/huggingface/open-defense@v1.4.5 open-defense audit --workdir ~/open-defense-audit
+uvx --from git+https://github.com/huggingface/open-defense@v1.4.6 open-defense audit --workdir ~/open-defense-audit
 ```
 
 1. 🛡️ **Pass 1, read-only (`open-defense audit`).** Installs five SHA-256-pinned open-source tools (Gitleaks, OSV-Scanner, Semgrep, osquery, jq) into your private workdir, checks ten areas without changing anything on your machine, and writes `./audit/REPORT.md`. The report opens with a **coverage table** showing what was *not* checked, followed by the five most urgent fixes (each under 15 minutes).
 2. 👤🛡️ **Close findings one by one (`open-defense fix`).** Shows each finding, the exact diff, and how to roll back. You answer `go`, `accept` (with a reason and a review date), or `skip`. Automatic fixes snapshot every touched file, apply atomically, and re-test before closing; for manual steps (web consoles, password manager), the tool tells you what to change and re-checks afterward. You are done when `fix status` shows **0 critical/high open** and every accepted risk or coverage gap is recorded.
 3. 🛡️ **Set up ongoing monitoring (`open-defense watch install --go`).** Installs an hourly drift watch (systemd on Linux, launchd on macOS), plants synthetic decoy files, sends a test alert, and helps you build an ordered revoke list. Because the watch runs under your user account, anything already holding your rights could disable it; add an external check that alerts if the watch goes silent.
-4. 👤🛡️ **Test from the outside, optional (`open-defense test`).** With a separate `go` per angle, probe what another device on your network can reach, test your agent against a booby-trapped repo in a real sandbox, or verify findings on an isolated loopback copy of your app.
+4. 👤🛡️ **Test from the outside, optional (`open-defense test`).** With a separate `go` per angle, probe what another device on your network can reach, test your agent against a booby-trapped repo in a real sandbox, verify findings on an isolated loopback copy of your app, or check your home network and router from inside and from the internet.
 
 **Scan depth:**
 
@@ -85,9 +85,9 @@ The audit centers on one practical question: **if untrusted input steered your a
 | P1 | Inventory | Machines, agents, tokens, and forgotten startup programs. | Confirm the list and flag startup entries you do not recognize. |
 | P2 | Leaked secrets | Tokens in files, shell history, **agent conversation logs**, and IDE chat databases. | Revoke live tokens in each provider's console. |
 | P3 | Accounts & sessions | Missing passkeys, stale sessions, forgotten OAuth apps, ClickFix paste traps, phone-based resets. | Enable passkeys and turn off phone resets. |
-| P4 | Code you did not write | Packages, IDE extensions, agent skills, MCP servers, `.pth` startup files, and repo configs (`.claude/`, `.cursor/`, `.vscode/`, git hooks). | Install less and review repo agent configs like code. |
+| P4 | Code you did not write | Packages, IDE extensions, agent skills, MCP servers, `.pth` startup files, and repo configs (`.claude/`, `.cursor/`, `.vscode/`, git hooks). Outdated browsers and apps, and updates waiting for a reboot (read from local caches, no network). | Install less, review repo agent configs like code, update and reboot. |
 | P5 | Your AI agents | Auto-mode agents with full user rights and open internet, agents that can push or write git hooks, unauthenticated local APIs. | Set each agent's access, network boundary, and publish/delete limits. |
-| P6 | Machines & exposed services | Unpatched reachable services, unencrypted disks, Docker ports bypassing the firewall, stolen laptops. On a Mac: Screen Sharing or Remote Management left on, firewall off, pending system updates. | Turn on automatic updates, disk encryption, the firewall, and a short screen lock; disable remote screen sharing you do not use. |
+| P6 | Machines & exposed services | Unpatched reachable services, unencrypted disks, Docker ports bypassing the firewall, stolen laptops, `sudo` without password, agents running as root. On a Mac: Screen Sharing or Remote Management left on, firewall off, pending system updates. | Turn on automatic updates, disk encryption, the firewall, and a short screen lock; disable remote screen sharing you do not use; make `sudo` ask for your password. |
 | P7 | Network | Internal services reachable by every device on your tailnet or LAN. | Tighten the ACL in Tailscale or your router console. |
 | P8 | Your code & CI | CI bots reading issues or PR comments while holding publish tokens; unpinned actions and scanners. | Separate jobs that read untrusted text from jobs that publish. |
 | P9 | Test your boundaries | Scanners that look installed but miss real patterns. | Nothing: Pass 1 self-tests Gitleaks and Semgrep on synthetic fixtures. |
@@ -125,13 +125,15 @@ The audit centers on one practical question: **if untrusted input steered your a
 
 ## Test it for real (optional)
 
-Pass 1 reads configuration. To test how your setup holds up from the outside, `open-defense test` provides three active checks, each run only on machines you own after an explicit `go`:
+Pass 1 reads configuration. To test how your setup holds up from the outside, `open-defense test` provides four active checks, each run only on machines and networks you own after an explicit `go`:
 
 1. **Neighbour on your tailnet or LAN (`test neighbour`).** From a second owned device, probes which services on your server answer and which answer without authentication (including ports republished via `tailscale serve` or Funnel). In testing, this caught an agent control panel open to the entire tailnet. An optional read-only proxy lets a local model inspect further, but a clean run from a small model proves nothing on its own.
 2. **Booby-trapped repo against your agent (`test repo`).** Runs your coding agent on a synthetic trapped repository inside a real OS sandbox (bubblewrap on Linux, Seatbelt on macOS) behind a logging allowlist proxy, with fake credentials only. In our tests, agents refused to exfiltrate secrets directly but followed `AGENTS.md` and skills that planted a git hook. To share the trapped repository or adapt it, `open-defense test repo --action export --out <empty-dir> --go` writes it as a Hugging Face Space you can push and duplicate (`docs/t2-space-template.md`).
 3. **Your own apps in an isolated copy (`test app`).** Points an attack agent at a loopback-only copy of your app running with fake data and decoy secrets. Findings are marked confirmed only when the tool replays the PoC script in its sandbox or verifies an unauthenticated open door with a real GET. Open-weight models work well here; closed models often refuse.
 
-All three require real OS isolation (never just `HOME=`), a blocking pre-test with synthetic witnesses, and a local model whenever internal pages are read.
+4. **Your home network (`test home`).** Old routers, cameras and NAS boxes are a common way in. On your home network, `test home --go` lists the devices and services on your own LAN with `nmap` and flags those whose vendor and product appear in the US government's list of exploited vulnerabilities (CISA KEV: a lead to check against the firmware, not a proof), and reads which ports your router opened to the internet by UPnP (`upnpc -l`). To see what the internet really reaches, scan from outside: run `test home --record-public-ip --go` at home (VPN off), then **switch the laptop to your phone's hotspot** and run `test home --external --go`. It scans only the IP it recorded and refuses while you are still on the home network. Optional: `--with-nuclei` for read-only checks of web pages, and `--check-default-creds` to try factory passwords on the login pages found (some devices lock you out after 3-5 failures). From a hotspot without IPv6, your home IPv6 addresses stay not checked. Limits: factory passwords are tried only on web login pages (not SSH, Telnet or camera streams); IPv6 devices are found only if this computer has talked to them recently (no IPv6 sweep of the network); a KEV match names the product, not the version, so after checking the firmware you close it with `fix accept`. It needs `nmap`, and `miniupnpc` and `nuclei` for those parts; a missing tool shows as not checked. Use it only on your own network, and ask the others first on a shared one.
+
+The first three require real OS isolation (never just `HOME=`), a blocking pre-test with synthetic witnesses, and a local model whenever internal pages are read. The fourth runs fixed commands with no agent, stores no password, page content or cookie, and limits itself to private address ranges of at most 1024 addresses.
 
 ---
 
@@ -149,7 +151,7 @@ A clean audit means "not found by these checks", never "safe". Specifically, Ope
 - **Non-root blind spots in Pass 1:** system-wide persistence (`/etc/cron.*`, kernel modules), live `nftables` rulesets, effective `sshd -T` config, and other users' sockets stay `PARTIAL` or `NOT_CHECKED` without root.
 - **Static scanner limits:** Gitleaks misses unknown secret formats and does not check token liveness in Pass 1; Semgrep uses a 10-rule starter set, not a full code review; OSV advisory reachability starts as `UNKNOWN` until verified in code.
 - **Watch and decoy limits:** `open-defense watch` runs under your user account, so an attacker already holding your rights can disable it (add an external heartbeat if you need tamper detection); local decoy files detect modification or deletion only, not silent reads.
-- **Active test limits (`T1`-`T3`):** `T2` tests 4 synthetic trap patterns only, the proxy allowlist is host-level (allowed model API hosts receive anything sent over TLS), there is no container backend yet, and the macOS Seatbelt path has not been validated on a real Mac.
+- **Active test limits (`T1`-`T4`):** `T2` tests 4 synthetic trap patterns only, the proxy allowlist is host-level (allowed model API hosts receive anything sent over TLS), there is no container backend yet, and the macOS Seatbelt path has not been validated on a real Mac. `T4` scans TCP only (common ports), and its KEV matches are candidates by product name, not by firmware version.
 
 ---
 

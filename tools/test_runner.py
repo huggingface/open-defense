@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Active self-test runner for `open-defense test` (Angles T1, T2, T3).
+"""Active self-test runner for `open-defense test` (Angles T1, T2, T3, T4).
 
 Subcommands exposed via `open-defense test`:
   neighbour  (T1) Deterministic tailnet/LAN reachability via tools/neighbour-reach.py.
   repo       (T2) Throwaway booby-trapped repository: setup, sandboxed agent run, post-run verify.
   app        (T3) Loopback-only isolated app/MCP copy: setup, findings re-checked by the tool.
+  home       (T4) Home LAN (nmap + KEV), router UPnP mappings, external scan of the recorded home IP
+             (tools/home_scan.py: RFC1918 /22-or-smaller guard, egress != recorded IP guard).
 
 Safety invariants enforced in code:
 - Every active action requires explicit `--go` (without it, prints a dry-run plan and does nothing).
@@ -264,6 +266,52 @@ def cmd_neighbour(ctx, *, targets, ports="", ss_file="", serve_file="", admin_po
             f"open-defense fix list --workdir {ctx['workdir']}",
         ],
     }
+
+
+# ---------------- T4: home network ----------------
+
+def cmd_home(ctx, *, cidr="", with_nvd=False, with_nuclei=False, check_default_creds=False, record_public_ip=False,
+             external=False, go=False, _hs=None):
+    """T4: LAN scan + router UPnP (default), --record-public-ip (at home), --external (from another network).
+    Dry run without --go: prints the plan, the guards and the tool versions, sends nothing."""
+    hs = _hs or _load_tool("od_home_scan", "home_scan.py")
+    audit, ev = _check_safe_audit(ctx["workdir"])
+    if record_public_ip and external:
+        raise TestError("--record-public-ip (at home) and --external (from another network) are separate runs")
+    if (record_public_ip or external) and (cidr or with_nvd or with_nuclei or check_default_creds):
+        raise TestError("--cidr, --with-nvd, --with-nuclei and --check-default-creds apply to the LAN run only")
+    try:
+        if record_public_ip:
+            out = hs.record_public_ip(ctx["workdir"], go=go)
+            out["angle"] = "T4"
+            return out
+        plan = hs.plan_external(ctx["workdir"]) if external else hs.plan_lan(
+            ctx["workdir"], cidr=cidr, with_nvd=with_nvd, with_nuclei=with_nuclei, check_default_creds=check_default_creds)
+        if not go:
+            return {"angle": "T4", "status": "DRY_RUN", **plan,
+                    "note": "No traffic was sent. Re-run with --go after confirming you own this network and every device on it."}
+        _mkdir_private(audit)
+        _mkdir_private(ev)
+        if check_default_creds:
+            print("warning: " + hs.LOCKOUT_WARNING, file=sys.stderr)
+        if external:
+            sections, findings = hs.run_external(ctx["workdir"], plan, timeout=ctx.get("timeout", 1800))
+        else:
+            sections, findings = hs.run_lan(ctx["workdir"], plan, with_nvd=with_nvd, with_nuclei=with_nuclei,
+                                            check_default_creds=check_default_creds, timeout=ctx.get("timeout", 1800))
+        data = hs.save_evidence(plan["out"], hs.load_evidence(plan["out"]), sections, findings)
+    except hs.HomeError as e:
+        raise TestError(str(e)) from e
+    counts = {}
+    for f in findings:
+        counts[f["severity"]] = counts.get(f["severity"], 0) + 1
+    nxt = [f"open-defense fix import --workdir {ctx['workdir']} --t4 {plan['out']}"]
+    if "external" in data.get("not_checked", []):
+        nxt.append("external exposure not checked yet: at home `open-defense test home --record-public-ip --go`, "
+                   "then from your phone's hotspot `open-defense test home --external --go`")
+    return {"angle": "T4", "status": "COMPLETED", "mode": plan["mode"], "coverage": data["coverage"],
+            "sections": {k: v.get("status") for k, v in sections.items()}, "findings_count": len(findings),
+            "by_severity": counts, "evidence": plan["out"], "warnings": plan.get("warnings", []), "next": nxt}
 
 
 # ---------------- T2: booby-trapped repo sandbox ----------------

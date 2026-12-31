@@ -65,6 +65,9 @@ EXPECTED_EVIDENCE = [
     "P4-agent-configs.json",
     "P5-git-reach.json",
     "P10-backup-reach.json",
+    # local checks: app/browser updates, reboot, sudo and agents as root
+    "P4-apps-updates.json",
+    "P6-privileges.json",
 ]
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "NEEDS-HUMAN"]
@@ -172,6 +175,64 @@ def parse_v12(ev_dir):
         if errors:
             invalid.append(f"P1-persistence.tsv ({len(errors)} source(s) unreadable)")
     return rows, invalid
+
+
+# check -> (id, chapter, table, fix, actor) for P4-apps-updates.json and P6-privileges.json items with status "finding"
+LOCAL_ITEM_ROWS = {
+    ("P4-apps-updates.json", "browser_outdated"): ("P4-040", "P4", "cleanup",
+        "Update the browser now and relaunch it (from its About or Check for Updates menu; Homebrew: `brew upgrade --cask <name>`; apt: `sudo apt install --only-upgrade <pkg>`)", "👤"),
+    ("P4-apps-updates.json", "browser_stale"): ("P4-041", "P4", "cleanup",
+        "Update the browser from its own About or Check for Updates menu (named per browser in the evidence line), then relaunch it; confirm it updates by itself", "👤"),
+    ("P4-apps-updates.json", "app_outdated"): ("P4-042", "P4", "cleanup",
+        "Update the listed apps (`brew upgrade <name>` / `brew upgrade --cask <name>`, or `sudo apt upgrade`), then relaunch them", "👤"),
+    ("P4-apps-updates.json", "other_outdated"): ("P4-043", "P4", "cleanup",
+        "Routine: `brew upgrade` or `sudo apt upgrade` when convenient", "👤"),
+    ("P4-apps-updates.json", "reboot_required"): ("P4-050", "P4", "cleanup",
+        "Reboot to load the installed updates (Linux: kernel or packages flagged by reboot-required; save work first; on a server, pick a quiet time and keep a console)", "👤"),
+    ("P6-privileges.json", "sudo_nopasswd"): ("P6-040", "P6", "durable",
+        "Remove NOPASSWD from your sudoers rules (`sudo visudo -f <file>`, keep a root shell open while testing); keep it only for one fixed command an automation needs", "👤"),
+    ("P6-privileges.json", "agent_as_root"): ("P6-041", "P6", "durable",
+        "Stop the agent and restart it as your normal user (or a dedicated agent user); never run coding agents or model servers as root", "👤 + 🛡️"),
+}
+
+
+def parse_local_items(ev_dir):
+    """Rows for P4-apps-updates.json and P6-privileges.json. Unreadable JSON is invalid evidence, never clean."""
+    rows, gaps, invalid = [], [], []
+    for fname, label in (("P4-apps-updates.json", "P4 app/browser updates and reboot"), ("P6-privileges.json", "P6 sudo and agents as root")):
+        raw = read_text(os.path.join(ev_dir, fname))
+        if raw is None:
+            continue
+        try:
+            items = json.loads(raw).get("items")
+            if not isinstance(items, list):
+                raise ValueError("no items")
+        except (ValueError, AttributeError):
+            invalid.append(f"{fname} (invalid JSON)")
+            continue
+        nc = []
+        for i in items:
+            if not isinstance(i, dict):
+                continue
+            if i.get("status") == "not_checked":
+                nc.append(f"{i.get('check')} ({i.get('detail', '')})")
+                continue
+            if i.get("status") == "finding":
+                key = (fname, i.get("rule") or i.get("check"))
+                if key not in LOCAL_ITEM_ROWS:
+                    continue
+                fid, ch, table, fix, actor = LOCAL_ITEM_ROWS[key]
+                sev = str(i.get("severity", "MEDIUM")).upper()
+                sev = sev if sev in ("CRITICAL", "HIGH", "MEDIUM", "INFO") else "MEDIUM"
+                status = "NEEDS-HUMAN" if sev == "INFO" else "OPEN"
+                rows.append((fid, ch, sev, f"`{fname}`: {i.get('detail', '')}", fix, actor, status, table))
+            review = i.get("review_root_names") or []
+            if review:
+                rows.append(("P6-042", "P6", "INFO", f"`{fname}`: root processes with agent-like names (review, not scored): {', '.join(review[:6])}",
+                             "Confirm each is a system service you expect (cloud guest agent, OS daemon); stop anything you did not install", "👤", "NEEDS-HUMAN", "info"))
+        if nc:
+            gaps.append(f"- **{label}:** `NOT-CHECKED` for " + "; ".join(nc) + ".")
+    return rows, gaps, invalid
 
 
 def read_text(path):
@@ -406,7 +467,8 @@ def main():
     p4u = parse_p4_updates(ev)
 
     v12_rows, v12_invalid = parse_v12(ev)
-    invalid_files = list(empty_files) + v12_invalid
+    local_rows, local_gaps, local_invalid = parse_local_items(ev)
+    invalid_files = list(empty_files) + v12_invalid + [f for f in local_invalid if f.split(" ")[0] not in empty_files]
     if not p2.get("missing") and not p2.get("valid") and "P2-aggregate.txt" not in invalid_files:
         invalid_files.append("P2-aggregate.txt (unparseable header)")
     if not p2.get("missing") and p2.get("coverage", "COMPLETE") != "COMPLETE" and "P2-aggregate.txt" not in invalid_files:
@@ -487,6 +549,19 @@ def main():
         if row[2] == "CRITICAL":
             top5.insert(0, (row[0], f"First 15-min step on {row[3].split(':')[0]}: {row[4].split(';')[0]}", "15 min", row[5]))
 
+    for *row, table in local_rows:
+        row = tuple(row)
+        if table == "durable" and row[2] != "INFO":
+            durable.append(row)
+        elif table == "cleanup" and row[2] != "INFO":
+            cleanup.append(row)
+        else:
+            unreachable_or_unknown.append(row)
+        if row[2] == "CRITICAL":
+            top5.insert(0, (row[0], f"First 15-min step: {row[4].split(';')[0]}", "15 min", row[5]))
+        elif row[0] == "P4-040":
+            top5.append((row[0], "Update and relaunch the outdated browser(s)", "5 min", row[5]))
+
     gaps = []
     if missing_files:
         gaps.append(f"- **Missing evidence files ({len(missing_files)}/{len(EXPECTED_EVIDENCE)}):** `{', '.join(missing_files)}`.")
@@ -503,6 +578,7 @@ def main():
             gaps.append(f"- **P4 macOS update prefs:** not set (system default applies, not verified): `{', '.join(unset)}`.")
         if not p4u["pending"] and not p4u["no_updates"]:
             gaps.append("- **P4 macOS pending updates:** `NOT-CHECKED` (`softwareupdate --list --no-scan` gave no cached list; run Software Update once).")
+    gaps += local_gaps
     if d12["d1_missing"]:
         gaps.append("- **D1 SSH Logs:** `NOT-CHECKED` (evidence file missing).")
     elif d12["d1_not_checked"]:
@@ -518,7 +594,7 @@ def main():
         gaps.append("- **P9 Static self-test:** `NOT-CHECKED` (evidence file missing).")
     else:
         gaps.append(f"- **P9 Static self-test:** `{json.dumps(p89['p9'])}` (tests Gitleaks/Semgrep on synthetic fixtures only, not runtime sandbox).")
-    gaps.append("- **P3 Web Consoles & P7 External Exposure:** `NEEDS-HUMAN` / `NOT-CHECKED` (LOOKUP and ACTIVE not approved in Pass 1).")
+    gaps.append("- **P3 Web Consoles & P7 External Exposure:** `NEEDS-HUMAN` / `NOT-CHECKED` (LOOKUP and ACTIVE not approved in Pass 1; home network, router UPnP and external ports: `open-defense test home`, T4).")
 
     lines = [
         "# Open Defense at Home: Verified Pass-1 Audit Report",
