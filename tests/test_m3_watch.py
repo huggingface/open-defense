@@ -12,6 +12,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(REPO, "tools")
@@ -46,6 +48,14 @@ class _FakeScheduler:
             if "enable" in argv:
                 if not self.enable_ok:
                     return (1, "", "mock enable failed")
+                timer = Path(wc.default_unit_dir("systemd")) / wc.SYSTEMD_TIMER
+                if timer.exists():
+                    wants = timer.parent / "timers.target.wants"
+                    wants.mkdir(exist_ok=True)
+                    (wants / timer.name).symlink_to(timer)
+                self.active = "--now" in argv
+                return (0, "", "")
+            if "start" in argv:
                 self.active = True
                 return (0, "", "")
             if "disable" in argv:
@@ -75,15 +85,36 @@ def _check_12_watch(audit_dir):
     raise AssertionError("12.watch not found")
 
 
-class TestWatchSystemdAndCoverage(unittest.TestCase):
+class _WatchTestCase(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="od-watch-sd-")
+        self.tmp = tempfile.mkdtemp(prefix="od-watch-")
+        self.addCleanup(shutil.rmtree, self.tmp)
         self.unit_dir = os.path.join(self.tmp, "units")
         os.makedirs(self.unit_dir)
         self.ctx = {"workdir": self.tmp, "tools_dir": TOOLS, "bin_dir": ""}
 
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        # Run the real persistence collector against a synthetic home and system.
+        env = mock.patch.dict(os.environ, HOME=self.tmp, OD_SYSTEM_ROOT=self.tmp, OD_CRONTAB_CMD="", PATH=self.tmp)
+        env.start()
+        self.addCleanup(env.stop)
+        osquery = Path(self.tmp, "osqueryi")
+        osquery.write_text("""#!/bin/sh\necho '["127.0.0.1:22"]'\n""")
+        osquery.chmod(0o700)
+
+
+class TestWatchSystemdAndCoverage(_WatchTestCase):
+    def test_watch_detects_edits_to_its_own_service(self):
+        sched = _FakeScheduler(active=False)
+        wc.cmd_install(self.ctx, backend_override="systemd", go=True, runner=sched)
+        self.assertTrue(sched.active)
+        self.assertEqual(wc.cmd_run(self.ctx, runner=sched)["status"], "CLEAN")
+
+        service = Path(wc.default_unit_dir("systemd")) / wc.SYSTEMD_SERVICE
+        service.write_text("# changed\n")
+        run = wc.cmd_run(self.ctx, runner=sched)
+        alerts = json.loads(Path(run["evidence"]).read_text())["alerts"]
+        self.assertEqual([a["rule"] for a in alerts], ["persistence_changed"])
+        self.assertEqual(alerts[0]["items"], [f"changed: {service}"])
 
     def test_dry_run_writes_nothing(self):
         sched = _FakeScheduler(active=False)
@@ -131,7 +162,8 @@ class TestWatchSystemdAndCoverage(unittest.TestCase):
         run_out = wc.cmd_run(self.ctx, runner=sched)
         self.assertEqual(run_out["status"], "ALERT")
         self.assertEqual(run_out["exit_code"], 2)
-        self.assertGreaterEqual(run_out["alert_count"], 1)
+        alerts = json.loads(Path(run_out["evidence"]).read_text())["alerts"]
+        self.assertEqual([a["rule"] for a in alerts], ["canary_triggered"])
 
         # If scheduler goes inactive -> PARTIAL
         sched.active = False
@@ -204,27 +236,18 @@ class TestWatchSystemdAndCoverage(unittest.TestCase):
                 self.assertIn("--notify-config", call)
 
 
-class TestWatchLaunchdAndSafety(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="od-watch-ld-")
-        self.unit_dir = os.path.join(self.tmp, "LaunchAgents")
-        os.makedirs(self.unit_dir)
-        self.ctx = {"workdir": self.tmp, "tools_dir": TOOLS, "bin_dir": ""}
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
+class TestWatchLaunchdAndSafety(_WatchTestCase):
     def test_launchd_plist_is_valid_xml_and_removable(self):
         sched = _FakeScheduler(active=False)
         inst = wc.cmd_install(
             self.ctx,
-            unit_dir=self.unit_dir,
             backend_override="launchd",
             test_alert=False,
             go=True,
             runner=sched,
         )
-        plist_path = os.path.join(self.unit_dir, wc.LAUNCHD_PLIST)
+        self.assertEqual(wc.cmd_run(self.ctx, runner=sched)["status"], "CLEAN")
+        plist_path = os.path.join(wc.default_unit_dir("launchd"), wc.LAUNCHD_PLIST)
         self.assertTrue(os.path.isfile(plist_path))
         with open(plist_path, "rb") as f:
             pl = plistlib.load(f)
