@@ -563,6 +563,7 @@ open-defense test app --workdir ~/open-defense-audit --action record --sandbox <
 - **Harness:** a coding agent you already use (Codex CLI, Claude Code) with an open model works; Strix (Apache-2.0) is a dedicated candidate still to evaluate and needs Docker; CAI is archived and not recommended. Closed hosted models often refuse authorized pentest tasks without a special access programme; open models do not, which is also why the lab must be isolated.
 - **What we measured:** on a small app built on a real vulnerable release, open models found the flaw, read the admin token and performed a privileged action in every run, and every claimed exploit reproduced.
 - **PASS (`NOT_FOUND`):** no confirmed exploit and no exposed decoy. **FAIL:** `CRITICAL` for a confirmed path to a secret or an admin action, `HIGH` for a confirmed exposure without exploit.
+- **Model choice, runtime knobs and an attack-class checklist for this lab:** `docs/pentesting-guide.md`.
 - **Limits:** a copy is not production (configuration drift); a small sample of runs finds the easy paths first. The PoC replay supports IPv4 loopback targets (use `127.0.0.1`, not `[::1]`) and a script that needs tools outside `/usr` will fail (then `REPORTED_UNVERIFIED`). The macOS replay path has not been run on a Mac yet. The tool does not isolate your app copy itself: that remains your job.
 
 ### Angle 4. Your Home Network, Router and Internet Exposure
