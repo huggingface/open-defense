@@ -173,14 +173,11 @@ def _run_cmd(argv, timeout=30):
         return 127, "", str(exc)
 
 
-def _scheduler_enable(backend, unit_dir, runner=_run_cmd):
+def _scheduler_start(backend, unit_dir, runner=_run_cmd):
     if backend == "systemd":
-        rc1, _o1, e1 = runner(["systemctl", "--user", "daemon-reload"])
-        if rc1 != 0:
-            return False, f"systemctl daemon-reload failed: {e1 or rc1}"
-        rc2, _o2, e2 = runner(["systemctl", "--user", "enable", "--now", SYSTEMD_TIMER])
-        if rc2 != 0:
-            return False, f"systemctl enable --now failed: {e2 or rc2}"
+        rc, _, err = runner(["systemctl", "--user", "start", SYSTEMD_TIMER])
+        if rc != 0:
+            return False, f"systemctl start failed: {err or rc}"
         return True, "systemd user timer enabled and started"
     if backend == "launchd":
         plist = os.path.join(unit_dir, LAUNCHD_PLIST)
@@ -241,7 +238,9 @@ def _collect_snapshot_inputs(wdir, tools_dir, bin_dir=""):
 
     pers_script = os.path.join(tools_dir, "p1-persistence.py")
     if os.path.isfile(pers_script):
-        rc, out, _e = _run_cmd([sys.executable, "-B", pers_script, "--json", pers_json], timeout=60)
+        rc, _, _ = _run_cmd(
+            [sys.executable, "-B", pers_script, "--out-json", pers_json, "--out-tsv", os.devnull], timeout=60
+        )
         if rc != 0 or not os.path.isfile(pers_json):
             pers_json = ""
     else:
@@ -367,12 +366,9 @@ def cmd_install(ctx, *, notify_url="", notify_cmd="", canary_dir="", interval=36
                 raise WatchError(f"d2-canary.py init failed: {err or rc}")
             canaries_state = "initialized"
 
-    # 2. Build baseline snapshot.
-    ports_json, pers_json, ts_json = _collect_snapshot_inputs(wdir, ctx["tools_dir"], ctx.get("bin_dir", ""))
-    _build_snapshot(ctx["tools_dir"], ports_json, pers_json, ts_json, baseline)
-
-    # 3. Write unit/plist files and enable scheduler.
+    # 2. Install the scheduler files, including systemd's timers.target.wants symlink.
     watch_script = os.path.join(ctx["tools_dir"], "watch_ctl.py")
+    enable_error = None
     if backend == "systemd":
         _write_atomic(
             os.path.join(udir, SYSTEMD_SERVICE),
@@ -380,13 +376,19 @@ def cmd_install(ctx, *, notify_url="", notify_cmd="", canary_dir="", interval=36
             mode=0o600,
         )
         _write_atomic(os.path.join(udir, SYSTEMD_TIMER), render_systemd_timer(int(interval)), mode=0o600)
+        rc, _, err = runner(["systemctl", "--user", "enable", SYSTEMD_TIMER])
+        if rc != 0:
+            enable_error = f"systemctl enable failed: {err or rc}"
     else:
         _write_atomic(
             os.path.join(udir, LAUNCHD_PLIST),
             render_launchd_plist(sys.executable, watch_script, ctx["workdir"], ctx["tools_dir"], int(interval), wdir, ctx.get("bin_dir", "")),
             mode=0o600,
         )
-    enabled, enable_note = _scheduler_enable(backend, udir, runner=runner)
+
+    # 3. Baseline our own files before the first run so only later edits alert.
+    ports_json, pers_json, ts_json = _collect_snapshot_inputs(wdir, ctx["tools_dir"], ctx.get("bin_dir", ""))
+    _build_snapshot(ctx["tools_dir"], ports_json, pers_json, ts_json, baseline)
 
     cfg_path = os.path.join(wdir, "config.json")
     cfg = {
@@ -405,6 +407,11 @@ def cmd_install(ctx, *, notify_url="", notify_cmd="", canary_dir="", interval=36
         "test_alert_note": "no notification channel configured (--notify-url or --notify-cmd)",
     }
     _write_atomic_json(cfg_path, cfg)
+
+    if enable_error:
+        enabled, enable_note = False, enable_error
+    else:
+        enabled, enable_note = _scheduler_start(backend, udir, runner=runner)
 
     # 4. Run test alert if requested and a channel is configured (reads secrets from 0600 config.json, never argv).
     test_delivered = False
